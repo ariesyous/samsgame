@@ -51,7 +51,8 @@ Open the menu, choose **Play with friends** and send the code or link. Up to fou
 | | Keyboard and mouse | Gamepad | Touch |
 |---|---|---|---|
 | Move | WASD | Left stick | Left thumb |
-| Look | Drag with the mouse, or arrow keys | Right stick | Drag on the right |
+| Look | Drag with either mouse button, or arrow keys | Right stick | Drag on the right |
+| Zoom | Scroll wheel | | |
 | Fight and gather | Left click or J | X or right trigger | Hit |
 | Mark a foe | Click it | | Tap it |
 | Skills | 1, 2, 3 | Left bumper, right bumper, left trigger | Leap, Bolt, Whirl |

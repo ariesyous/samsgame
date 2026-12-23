@@ -23,6 +23,8 @@ export class Input {
   onBag: () => void = () => {};
   /** A click or a tap on the world, in page pixels: used to mark a foe. */
   onTap: (x: number, y: number) => void = () => {};
+  /** The scroll wheel over the world, in pixels: positive is away. */
+  onZoom: (d: number) => void = () => {};
   /**
    * Off by default, so the pointer never vanishes: hold a button and drag to look.
    * On, a click takes the mouse and moving it looks, until Esc.
@@ -30,6 +32,8 @@ export class Input {
   captureMouse = localStorage.getItem('ew.capture') === '1';
   private look2: { x: number; y: number; at: number; moved: number; button: number } | null = null;
   playing = false;
+  /** A mouse button is held on the world, so the camera is the player's to hold. */
+  get looking() { return this.look2 !== null; }
   private down = new Set<string>(); private held = 0; private latch = 0;
   private turn = { x: 0, y: 0 }; private stick = { x: 0, y: 0 };
   private padWas = 0; private locked = false; private letGo = false;
@@ -54,8 +58,11 @@ export class Input {
     });
     window.addEventListener('keyup', (e) => { this.down.delete(e.code); if (KEYS[e.code]) this.release(KEYS[e.code]); });
     window.addEventListener('blur', () => this.clear());
-    window.addEventListener('mousemove', (e) => {
-      if (this.device === 'touch' || !this.playing) return;
+    // Pointer events, not mouse events: the 3D engine cancels pointerdown, which silences mousemove while a button is held.
+    window.addEventListener('pointermove', (e) => {
+      if (e.pointerType !== 'mouse' || this.device === 'touch' || !this.playing) return;
+      // A second button pressed or let go during a drag arrives here, so you can swing while you look.
+      if (e.button === 0 && (this.look2 || this.locked)) { if (e.buttons & 1) this.press(Btn.Attack); else this.release(Btn.Attack); }
       const locked = document.pointerLockElement === canvas;
       if (!locked && !(e.buttons && this.look2)) return;
       if (this.look2) {
@@ -92,6 +99,12 @@ export class Input {
       }
       if (!e.buttons) this.look2 = null;
     });
+    window.addEventListener('pointercancel', (e) => { if (e.pointerType === 'mouse') this.clear(); });
+    canvas.addEventListener('wheel', (e) => {
+      if (!this.playing || e.ctrlKey) return;
+      e.preventDefault();
+      this.onZoom(e.deltaY * (e.deltaMode === 1 ? 33 : 1));
+    }, { passive: false });
     window.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 

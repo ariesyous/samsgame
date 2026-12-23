@@ -237,6 +237,7 @@ input.onTap = (x, y) => {
   }
   if (best) app.command('focus', best);
 };
+input.onZoom = (d) => { if (playing && !hud.open) view.cam.zoom(d); };
 input.onUse = () => {
   const p = me();
   if (!playing || hud.open || !world || !p) return;
@@ -253,7 +254,7 @@ view.engine.runRenderLoop(() => {
   input.poll();
   const turn = input.look(dt);
   if (playing && !hud.open) view.cam.look(turn.x, turn.y);
-  view.cam.follow = input.device === 'touch' ? 1.6 : input.device === 'pad' || !input.captureMouse ? 1 : 0.35;
+  view.cam.follow = input.looking ? 0 : input.device === 'touch' ? 1.6 : input.device === 'pad' ? 1 : 0.35;
   if (!document.hidden) advance(dt);
   const shown = world ?? backdrop;
   view.render(shown, paused() ? 0 : dt);

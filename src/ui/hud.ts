@@ -208,7 +208,7 @@ export class Hud {
 
   private controls() {
     return this.app.input.device === 'touch' ? '<p class="hint">Left thumb moves. Drag on the right to look. Tap a foe to mark it. Hit fights and gathers. Use talks, picks up and opens. Drink heals. Tap the little map for the big one.</p>'
-      : `<p class="hint">WASD move · ${this.app.input.captureMouse ? 'mouse looks (click to capture)' : 'drag with the mouse or use the arrows to look'} · click or J fight and gather · click a foe to mark it · Space dodge · E talk or use · Q drink · 1 2 3 skills · M map · B bag · Tab quests · Esc menu</p>`;
+      : `<p class="hint">WASD move · ${this.app.input.captureMouse ? 'mouse looks (click to capture)' : 'drag with the mouse or use the arrows to look'} · scroll to zoom · click or J fight and gather · click a foe to mark it · Space dodge · E talk or use · Q drink · 1 2 3 skills · M map · B bag · Tab quests · Esc menu</p>`;
   }
 
   /** The first thing a new arrival sees: what this is about, and what to do. */
