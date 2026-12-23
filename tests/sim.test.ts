@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest';
+import { cleanSeed, isWater, makeMap } from '../src/sim/gen';
+import { newDay, openQuests } from '../src/sim/life';
+import { parse, serialize } from '../src/sim/save';
+import { byId, Btn, DAY, living, NO_INPUT, TICK, type World } from '../src/sim/types';
+import { addPlayer, createWorld, step } from '../src/sim/world';
+import { bot } from './bot';
+
+const SEEDS = Array.from({ length: 40 }, (_, i) => cleanSeed(`T${String(i).padStart(4, '0').replace(/[01]/g, 'A')}`));
+const run = (w: World, days: number) => { for (let i = 0; i < days && !w.over; i++) { w.time = Math.floor(w.time) + 1; newDay(w); w.events = []; } };
+
+function sound(w: World) {
+  const ids = w.actors.map((a) => a.id);
+  expect(new Set(ids).size).toBe(ids.length);
+  for (const v of Object.values(w.village)) { expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(100); }
+  for (const q of openQuests(w)) { if (q.kind === 'rescue' || q.kind === 'bounty') expect(byId(w, q.target)).toBeTruthy(); }
+}
+
+describe('seeds', () => {
+  it('reads codes however they are typed', () => {
+    expect(cleanSeed('emb1-7kq4m')).toBe('EMB1-7KQ4M');
+    expect(cleanSeed('7kq4m')).toBe('EMB1-7KQ4M');
+    expect(cleanSeed('no')).toBe('');
+  });
+  it('gives the same start to the same code, and a different one to another', () => {
+    const a = createWorld('EMB1-7KQ4M'), b = createWorld('EMB1-7KQ4M'), c = createWorld('EMB1-7KQ4N');
+    expect(serialize(a)).toBe(serialize(b));
+    expect(a.actors.map((x) => x.name)).not.toEqual(c.actors.map((x) => x.name));
+  });
+  it('lays out every valley with dry landmarks and four AI folk with stories', () => {
+    for (const seed of SEEDS) {
+      const m = makeMap(seed), w = createWorld(seed);
+      for (const p of Object.values(m.places)) expect(isWater(m, p.x, p.z)).toBe(false);
+      const ai = w.actors.filter((a) => a.ai);
+      expect(ai).toHaveLength(4);
+      for (const a of ai) expect(a.persona!.backstory.length).toBeGreaterThan(30);
+      expect(living(w)).toHaveLength(12);
+    }
+  });
+});
+
+describe('the living village', () => {
+  it('stays sound over long stretches, and neither always falls nor always thrives', () => {
+    let fallen = 0, thriving = 0, deserted = 0, deaths = 0;
+    for (const seed of SEEDS) {
+      const w = createWorld(seed);
+      run(w, 40); sound(w);
+      if (w.over) fallen++;
+      else if (living(w).length >= 10 && w.village.morale > 70) thriving++;
+      deserted += w.chronicle.filter((e) => e.text.includes('joined the bandits')).length;
+      deaths += w.actors.filter((a) => a.dead).length;
+    }
+    console.log({ fallen, thriving, deserted, deaths });
+    expect(fallen).toBeLessThan(SEEDS.length * 0.7);
+    expect(thriving).toBeLessThan(SEEDS.length * 0.8);
+    expect(deserted).toBeGreaterThan(0);
+  });
+  it('keeps the dead dead', () => {
+    const w = createWorld(SEEDS[1]);
+    const a = living(w)[0]; a.dead = true; a.hp = 0;
+    run(w, 20);
+    expect(byId(w, a.id)!.dead).toBe(true);
+    expect(living(w).some((x) => x.name === a.name)).toBe(false);
+  });
+});
+
+describe('playing', () => {
+  it('lets a player fight and finish missions', () => {
+    let done = 0, coin = 0;
+    for (const seed of SEEDS.slice(0, 4)) {
+      const w = createWorld(seed); addPlayer(w, 0, 'Bot');
+      for (let n = 0; n < (DAY * 2) / TICK && !w.over; n++) { step(w, { 0: bot(w, n) }); done += w.events.filter((e) => e.k === 'done').length; }
+      coin += w.players[0].coin; sound(w);
+    }
+    console.log({ done, coin });
+    expect(done).toBeGreaterThan(3);
+  }, 60000);
+  it('brings a fallen player back with a penalty', () => {
+    const w = createWorld(SEEDS[2]); const p = addPlayer(w, 0, 'Ash');
+    p.coin = 50; p.x = 20; p.z = 20; p.hp = 0; p.downT = 0.1;
+    const t = w.time;
+    for (let i = 0; i < 10; i++) step(w, { 0: NO_INPUT });
+    expect(p.hp).toBe(p.max); expect(p.coin).toBe(0); expect(p.pack?.coin).toBe(50); expect(w.time - t).toBeGreaterThanOrEqual(0.5);
+  });
+  it('lets a friend revive one who is down', () => {
+    const w = createWorld(SEEDS[3]); const a = addPlayer(w, 0, 'Ash'), b = addPlayer(w, 1, 'Bo');
+    w.actors = w.actors.filter((x) => x.side === 'village');
+    a.hp = 0; a.downT = 10; b.x = a.x + 1; b.z = a.z;
+    for (let i = 0; i < 75; i++) step(w, { 1: { ...NO_INPUT, buttons: Btn.Use } });
+    expect(a.downT).toBeLessThanOrEqual(0); expect(a.hp).toBeGreaterThan(0); expect(a.weakT).toBeLessThanOrEqual(0);
+  });
+  it('saves and loads without loss, and refuses junk', () => {
+    const w = createWorld(SEEDS[4]); addPlayer(w, 0, 'Ash');
+    for (let n = 0; n < 600; n++) step(w, { 0: bot(w, n) });
+    const back = parse(serialize(w))!;
+    for (let n = 600; n < 900; n++) { step(w, { 0: bot(w, n) }); step(back, { 0: bot(back, n) }); }
+    expect(serialize(back)).toBe(serialize(w));
+    expect(parse('{"v":2}')).toBeNull(); expect(parse('nonsense')).toBeNull();
+  });
+});

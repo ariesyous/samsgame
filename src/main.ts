@@ -1,0 +1,252 @@
+import { dress, loadShipped, pack } from './ai/library';
+import { direct, planDay, talk } from './ai/mind';
+import { finishSignIn, setPrefs, setRemember, signedIn, signIn, signOut } from './ai/openrouter';
+import { Sound } from './audio/audio';
+import { Input } from './input/input';
+import { cleanCode, Room, type Trouble, Visit } from './net/peer';
+import { Guest, Host } from './net/coop';
+import { View } from './render/view';
+import { cleanSeed, newSeed } from './sim/gen';
+import { choose, smalltalk } from './sim/orders';
+import { loadWorld, parse, serialize, storeWorld } from './sim/save';
+import { Btn, byId, type Ev, hour, TICK, type World } from './sim/types';
+import { addPlayer, createWorld, removePlayer, step, useTarget } from './sim/world';
+import { type App, Hud } from './ui/hud';
+
+const canvas = document.getElementById('game') as HTMLCanvasElement;
+const quality = localStorage.getItem('ew.quality');
+const high = quality ? quality === 'high' : !matchMedia('(pointer: coarse)').matches;
+
+const view = new View(canvas, high), input = new Input(canvas), sound = new Sound();
+/** The world behind the title screen. */
+const backdrop = createWorld(newSeed());
+let world: World | null = null, saved: World | null = null;
+let playing = false, bank = 0, last = performance.now(), saveT = 0;
+/** Co-op. `host` and `room` when friends visit us, `guest` and `visit` when we visit them. */
+let host: Host | null = null, room: Room | null = null, roomCode = '';
+let guest: Guest | null = null, visit: Visit | null = null;
+let replyToMe: ((text: string) => void) | null = null;
+
+const me = () => world?.players.find((p) => p.slot === (guest ? guest.slot : 0));
+const name = () => localStorage.getItem('ew.name') || 'Wanderer';
+
+const app: App = {
+  input, view, me, name,
+  world: () => world,
+  setName: (v) => localStorage.setItem('ew.name', v.trim().slice(0, 14) || 'Wanderer'),
+  resume() {
+    if (world?.over) return hud.over(world);
+    hud.close(); input.clear(); input.playing = true; input.capture();
+  },
+  quit() {
+    void keep().then(() => { hangUp(); title(); });
+  },
+  newWorld(typed) {
+    const w = createWorld(cleanSeed(typed) || newSeed());
+    dress(w);
+    addPlayer(w, 0, name());
+    enter(w);
+  },
+  continueWorld() {
+    if (!saved) return;
+    const w = saved;
+    // Friends from last time are not here yet.
+    for (const p of [...w.players]) if (p.slot !== 0) removePlayer(w, p.slot);
+    if (!w.players.length) addPlayer(w, 0, name());
+    enter(w);
+  },
+  importSave(text) {
+    const w = parse(text);
+    if (!w) return title('That file is not an Emberwick save.');
+    saved = w; void storeWorld(w); title();
+  },
+  join(typed) {
+    const code = cleanCode(typed);
+    if (code.length !== 5) return title('Room codes are five characters.');
+    sound.unlock(); hangUp(); hud.wait('Looking for your friend…');
+    visit = new Visit({
+      open: (wire) => {
+        const g = (guest = new Guest(wire, __BUILD__, name()));
+        g.onStart = () => enter(g.world!);
+        g.onRefused = (why) => lost(why as Trouble);
+        g.onReply = (_, text) => { replyToMe?.(text); replyToMe = null; };
+      },
+      text: (t) => guest?.hear(t),
+      closed: lost,
+    });
+    void visit.join(code);
+  },
+  invite() {
+    if (!world || host) return;
+    const h = (host = new Host(world, __BUILD__));
+    h.onParty = (t) => hud.toast(t);
+    h.onTalk = (p, id, text, reply) => {
+      if (!byId(world!, id)?.ai) return;
+      void talk(world!, p, id, text).then((r) => reply(r?.reply ?? 'They only shrug.'));
+    };
+    room = new Room({
+      code: (c) => { roomCode = c; if (hud.open === 'menu') hud.menu(); },
+      join: (id, wire) => wires.set(id, wire),
+      text: (id, t) => h.hear(id, wires.get(id)!, t),
+      leave: (id) => { wires.delete(id); h.leave(id); },
+      trouble: () => { hud.toast('Could not open a room. Try another network.', 'bad'); closeRoom(); if (hud.open === 'menu') hud.menu(); },
+    }, 3);
+    void room.open();
+  },
+  room: () => ({ code: roomCode, friends: host?.count ?? 0, guest: !!guest }),
+  choose(id, c) { if (guest) guest.choose(id, c); else if (world) { const p = me(); if (p) choose(world, p, id, c); } },
+  chat(id) { const p = me(); return world && p ? smalltalk(world, p, id, pack().lines.slice(-20)) : ''; },
+  canSay: (id) => !!world && !!byId(world, id)?.ai && (!!guest || signedIn()),
+  say(id, text) {
+    if (guest) return new Promise((done) => { replyToMe = done; guest!.talk(id, text); setTimeout(() => { if (replyToMe === done) { replyToMe = null; done(null); } }, 30000); });
+    const p = me();
+    return world && p ? talk(world, p, id, text).then((r) => r?.reply ?? null) : Promise.resolve(null);
+  },
+  signIn() { void keep().then(signIn); },
+  signOut, signedIn,
+  setModel: (model) => setPrefs({ model }),
+  setCap: (cap) => setPrefs({ cap }),
+  setRemember,
+  exportSave() { if (world) download(`emberwick-${world.seed}-day${Math.floor(world.time) + 1}.json`, serialize(world)); },
+  exportPack() { download('pack.json', JSON.stringify(pack(), null, 2)); },
+  setQuality(h) { localStorage.setItem('ew.quality', h ? 'high' : 'low'); void keep().then(() => location.reload()); },
+  toggleSound: () => sound.toggle(),
+  muted: () => sound.muted,
+};
+const hud = new Hud(app);
+const wires = new Map<number, { send(t: string): void }>();
+
+function download(file: string, text: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = file; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/** Save our own world. A visitor's copy belongs to the host. */
+async function keep() { if (world && !guest && playing) { saved = world; await storeWorld(world); } }
+
+function enter(w: World) {
+  sound.unlock(); world = w; view.me = guest ? guest.slot : 0;
+  playing = true; bank = 0; saveT = 0; asked = -1;
+  view.reset(); hud.close(); hud.show(true); input.clear(); input.playing = true;
+  const p = me(); if (p) view.cam.snap(p);
+  if (input.device === 'touch') document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
+  input.capture();
+  if (w.over) hud.over(w);
+  else hud.toast(`Day ${Math.floor(w.time) + 1} in Emberwick`);
+  void keep();
+}
+
+function title(note = '') {
+  playing = false; world = null; input.playing = false; input.free(); view.reset(); view.me = -1;
+  hud.title(saved, newSeed(), note);
+}
+
+function closeRoom() { room?.close(); room = null; host = null; roomCode = ''; wires.clear(); }
+function hangUp() { closeRoom(); visit?.close(); visit = null; guest = null; replyToMe = null; }
+const TROUBLE: Record<Trouble, string> = {
+  nobody: 'Nobody is waiting in that room. Check the code, and that your friend still has the game open.',
+  blocked: 'Could not connect. Some school, office and phone networks block this.',
+  lost: 'The connection to your friend dropped.', old: 'You have different versions of the game. Both refresh the page and try again.', full: 'That room is full.',
+};
+function lost(why: Trouble) { hangUp(); title(TROUBLE[why]); }
+
+/* ───────── the AI, once a day ───────── */
+
+let asked = -1;
+/** As evening falls, ask what tomorrow holds. The answers wait for dawn. */
+function think(w: World) {
+  const today = Math.floor(w.time);
+  if (asked === today || hour(w) < 0.55 || hour(w) > 0.95 || !signedIn()) return;
+  asked = today;
+  void planDay(w);
+  void direct(w);
+}
+
+/* ───────── the loop ───────── */
+
+function report(list: Ev[]) {
+  if (!list.length || !world) return;
+  const p = me(); if (!p) return;
+  view.events(list); sound.events(list, p);
+  for (const e of list) {
+    const mine = e.slot === undefined || e.slot === p.slot;
+    if (e.k === 'quest') hud.toast(`New mission: ${e.text}`);
+    else if (e.k === 'done') hud.toast(e.text!, 'good');
+    else if (e.k === 'fail') hud.toast(`Failed: ${e.text}`, 'bad');
+    else if (e.k === 'raid') hud.toast(e.text!, 'bad');
+    else if (e.k === 'dawn') {
+      hud.toast(e.text!);
+      if (!guest) { dress(world); void keep(); }
+      const lastNews = world.chronicle[world.chronicle.length - 1]; if (lastNews) hud.toast(lastNews.text, lastNews.tone);
+    } else if ((e.k === 'toast' || e.k === 'coin') && mine && e.text) hud.toast(e.text);
+    else if (e.k === 'down' && !mine) hud.toast(e.text!, 'bad');
+    else if (e.k === 'revive') hud.toast(e.text!, 'good');
+    else if (e.k === 'over') { void keep(); input.playing = false; hud.over(world); }
+    if (e.k === 'hurt' && e.slot === p.slot && input.device === 'touch' && navigator.userActivation?.hasBeenActive) navigator.vibrate?.(40);
+  }
+}
+
+/** Panels stop the world when you are alone in it. With friends, it goes on. */
+const paused = () => !!hud.open && !guest && !host?.count;
+
+function advance(dt: number) {
+  if (!world || !playing) return;
+  if (paused()) { bank = 0; return; }
+  bank = Math.min(bank + dt, 0.25);
+  while (bank >= TICK) {
+    bank -= TICK;
+    const f = hud.open ? { mx: 0, mz: 0, buttons: 0 } : input.sample(view.cam.yaw);
+    if (guest) { guest.tick(f); world = guest.world!; report(guest.drain()); if (world.over && !hud.open) hud.over(world); continue; }
+    if (host) host.tick(f); else step(world, { 0: f });
+    report(world.events);
+    think(world);
+  }
+  if ((saveT += dt) > 20) { saveT = 0; void keep(); }
+}
+
+input.onMenu = () => { if (!playing) return; if (!hud.open) hud.menu(); else app.resume(); };
+input.onJournal = () => { if (!playing) return; if (hud.open === 'journal') app.resume(); else if (!hud.open) hud.journal(); };
+input.onUse = () => {
+  const p = me();
+  if (!playing || hud.open || !world || !p) return;
+  const u = useTarget(world, p);
+  if (u?.kind === 'talk') { input.release(Btn.Use); hud.talk(u.id); }
+};
+
+view.engine.runRenderLoop(() => {
+  const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  input.poll();
+  const turn = input.look(dt);
+  if (playing && !hud.open) view.cam.look(turn.x, turn.y);
+  view.cam.follow = input.device === 'touch' ? 1.6 : input.device === 'pad' ? 1 : 0.35;
+  if (!document.hidden) advance(dt);
+  const shown = world ?? backdrop;
+  view.render(shown, paused() ? 0 : dt);
+  if (world && playing) hud.update(world, dt);
+});
+
+// A hidden tab stops drawing, but friends in our world should not freeze. A worker's clock keeps ticking.
+const clock = new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),66)'], { type: 'text/javascript' })));
+let hiddenAt = performance.now();
+clock.onmessage = () => {
+  const now = performance.now(), dt = Math.min(0.25, (now - hiddenAt) / 1000);
+  hiddenAt = now;
+  if (document.hidden && (host?.count || guest)) advance(dt);
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden) { input.clear(); void keep(); } });
+window.addEventListener('pagehide', () => void keep());
+
+async function boot() {
+  const wrong = await finishSignIn();
+  await loadShipped();
+  saved = await loadWorld();
+  title(wrong ?? (signedIn() ? 'AI folk are on. Continue or start a world.' : ''));
+  const invited = /^#join=([A-Za-z0-9]{5})$/.exec(location.hash)?.[1];
+  if (invited) { history.replaceState(null, '', location.pathname + location.search); hud.prefill(cleanCode(invited)); }
+}
+void boot();
+
+// Handy while developing: inspect or drive the game from the console.
+if (import.meta.env.DEV) Object.assign(window, { ew: { run(seconds: number) { for (let i = 0; i < seconds / TICK; i++) advance(TICK); }, get world() { return world; }, get host() { return host; }, get guest() { return guest; }, get code() { return roomCode; }, app, view, input, hud } });
