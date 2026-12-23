@@ -8,8 +8,11 @@ import '@babylonjs/core/Meshes/instancedMesh';
 import { Scene } from '@babylonjs/core/scene';
 import { makeMap } from '../sim/gen';
 import { openQuests } from '../sim/life';
+import { LANDS } from '../sim/lands';
 import { nodeOpen, stepSpot } from '../sim/rpg';
-import { byId, type Ev, hour, type Point, type World } from '../sim/types';
+import { weaponOf } from '../sim/stats';
+import { byId, clamp, type Ev, hour, isBoss, type Point, VALLEY, type World } from '../sim/types';
+import { markOf } from '../sim/world';
 import { Cam } from './camera';
 import { Geo } from './geo';
 import { flat, HAZE, makeMaterials, type Materials, type Mood, MOODS, setMood, setResolution } from './materials';
@@ -19,6 +22,16 @@ import { buildValley, type Valley } from './valley';
 
 interface Figure { rig: Rig; shadow: AbstractMesh; mark: AbstractMesh | null; phase: number; key: string; x: number; z: number; facing: number; seen: number; swing: number }
 interface Spark { mesh: AbstractMesh; vx: number; vy: number; vz: number; t: number }
+/** A ring that races outward where something struck the ground. */
+interface Burst { mesh: AbstractMesh; r: number; t: number }
+interface Mote { mesh: AbstractMesh; x: number; y: number; z: number; p: number }
+
+/** A flat band between two circles, or part of one. */
+function band(inner: number, outer: number, from: number, to: number, n: number, name: string, scene: Scene): Mesh {
+  const g = new Geo(0), at = (a: number, r: number): [number, number] => [Math.sin(a) * r, Math.cos(a) * r];
+  for (let i = 0; i < n; i++) { const a = from + ((to - from) * i) / n, b = from + ((to - from) * (i + 1)) / n; g.poly([at(a, inner), at(a, outer), at(b, outer), at(b, inner)], 0); }
+  return g.build(name, scene);
+}
 
 const mix = (a: Mood, b: Mood, k: number): Mood => ({ fog: a.fog.map((v, i) => v + (b.fog[i] - v) * k), top: a.top.map((v, i) => v + (b.top[i] - v) * k), tint: a.tint.map((v, i) => v + (b.tint[i] - v) * k) });
 function moodAt(h: number): Mood {
@@ -41,6 +54,11 @@ export class View {
   private lost: AbstractMesh[] = []; private main: AbstractMesh;
   private aspect = 1;
   me = 0;
+  /** Rings under the foe you are set on and under its fellows, shockwaves, and the sweep of each weapon. */
+  private aim: Mesh; private mates: AbstractMesh[] = []; private mate: Mesh; private wave: Mesh; private bursts: Burst[] = [];
+  private arcs: Mesh[] = []; private swings = new Map<number, AbstractMesh>();
+  private moteSrc: Mesh[] = []; private motes: Mote[] = []; private moteLand = -1;
+  private mood: Mood | null = null;
   /** Seed of the backdrop behind the title screen. */
   constructor(private canvas: HTMLCanvasElement, readonly high: boolean) {
     this.engine = new Engine(canvas, false, { stencil: true, preserveDrawingBuffer: false, powerPreference: high ? 'high-performance' : 'low-power' }, false);
@@ -64,9 +82,16 @@ export class View {
     this.main = this.markSrc.createInstance('main'); this.main.scaling.setAll(1.5);
     this.props = new Props(s, this.mats, high);
     this.item = make(new Geo(0.04).box(0, 0.3, 0, 0.45, 0.3, 0.35, 0x8a5a36).box(0, 0.5, 0, 0.5, 0.14, 0.4, 0xf6bf26, { glow: true }), 'item');
+    const paint = (mesh: Mesh, r: number, g: number, b: number, a: number) => { mesh.material = flat(s, r, g, b, a); mesh.isVisible = false; return mesh; };
+    this.aim = paint(band(0.72, 0.98, 0, Math.PI * 2, 20, 'aim', s), 1, 0.8, 0.15, 0.9);
+    this.mate = paint(band(0.62, 0.76, 0, Math.PI * 2, 16, 'mate', s), 1, 0.42, 0.3, 0.6);
+    this.wave = paint(band(0.82, 1, 0, Math.PI * 2, 28, 'wave', s), 1, 0.72, 0.3, 0.75);
+    // A better weapon leaves a brighter trail.
+    this.arcs = [[1, 1, 1], [0.5, 1, 0.65], [0.5, 0.75, 1], [0.85, 0.55, 1], [1, 0.76, 0.3]].map(([r, g, b], i) => paint(band(1.5, 2.6, -1.15, 1.15, 12, 'arc' + i, s), r, g, b, 0.4));
+    this.moteSrc = LANDS.map((l) => make(new Geo(0).box(0, 0, 0, 0.09, 0.09, 0.09, l.mote.color, { glow: true }), 'mote' + l.id));
     const fit = () => {
       // Draw a small picture and let the browser blow it up with hard pixels. Cheap, and it is the look.
-      this.engine.setHardwareScalingLevel(Math.max(1, canvas.clientHeight / (this.high ? 432 : 270)));
+      this.engine.setHardwareScalingLevel(Math.max(1, canvas.clientHeight / (this.high ? 600 : 324)));
       this.engine.resize();
       this.aspect = this.engine.getRenderWidth() / Math.max(1, this.engine.getRenderHeight());
       setResolution(this.engine.getRenderWidth(), this.engine.getRenderHeight());
@@ -79,8 +104,8 @@ export class View {
     this.seed = w.seed;
     this.valley?.dispose();
     this.valley = buildValley(this.scene, this.mats, makeMap(w.seed), this.high);
-    this.props.load(makeMap(w.seed));
     this.reset();
+    this.props.load(makeMap(w.seed));
   }
   reset() {
     for (const f of this.figures.values()) { f.rig.dispose(); f.shadow.dispose(); f.mark?.dispose(); }
@@ -89,6 +114,11 @@ export class View {
     for (const g of this.packs.values()) g.dispose(); this.packs.clear();
     for (const s of this.sparks) s.mesh.dispose(); this.sparks = [];
     for (const m of this.lost) m.dispose(); this.lost = [];
+    for (const m of this.mates) m.dispose(); this.mates = [];
+    for (const b of this.bursts) b.mesh.dispose(); this.bursts = [];
+    for (const m of this.swings.values()) m.dispose(); this.swings.clear();
+    for (const m of this.motes) m.mesh.dispose(); this.motes = []; this.moteLand = -1;
+    this.aim.isVisible = false; this.mood = null;
     this.props.reset();
   }
 
@@ -96,7 +126,8 @@ export class View {
     for (const e of list) {
       if (e.k === 'swing') { const f = this.figures.get('p' + e.slot); if (f) f.swing = 0.3; }
       if (e.k === 'gather') this.props.shake(e.x, e.z);
-      const n = e.k === 'hit' || e.k === 'hurt' || e.k === 'gather' || e.k === 'arrow' ? 5 : e.k === 'die' ? 10 : e.k === 'slam' || e.k === 'level' ? 18 : e.k === 'coin' || e.k === 'revive' || e.k === 'done' || e.k === 'drink' || e.k === 'craft' ? 8 : 0;
+      if (e.k === 'slam' && e.n) this.bursts.push({ mesh: this.wave.createInstance('w'), r: e.n, t: 0 }), this.bursts[this.bursts.length - 1].mesh.position.set(e.x, 0.12, e.z);
+      const n = e.k === 'hit' ? (e.crit ? 12 : 5) : e.k === 'hurt' || e.k === 'gather' || e.k === 'arrow' ? 5 : e.k === 'die' ? 10 : e.k === 'slam' || e.k === 'level' || e.k === 'way' || e.k === 'travel' ? 18 : e.k === 'loot' ? 6 + (e.n ?? 0) * 4 : e.k === 'coin' || e.k === 'revive' || e.k === 'done' || e.k === 'drink' || e.k === 'craft' || e.k === 'skill' ? 8 : 0;
       for (let i = 0; i < (this.high ? n : n >> 1); i++) {
         const mesh = this.sparkSrc.createInstance('s');
         mesh.position.set(e.x, 1.1, e.z);
@@ -133,14 +164,20 @@ export class View {
     if (o.dead !== undefined) { body.rotation.x = -Math.min(1, o.dead * 2.4) * 1.5; body.position.y = Math.min(1, o.dead * 2.4) * 0.3; }
     else if (o.down) { body.rotation.x = -1.45; body.position.y = 0.3; }
     else if (o.dodge && o.dodge > 0) { body.rotation.x = (1 - o.dodge / 0.28) * Math.PI * 2; body.position.y = 0.35; }
+    if (o.y) body.position.y = o.y;
     if (parts.legL) { parts.legL.rotation.x = stride; parts.legR.rotation.x = -stride; }
     f.swing = Math.max(0, f.swing - dt);
     if (parts.armL) {
+      parts.armL.rotation.y = 0;
       parts.armL.rotation.x = -stride * 0.8; parts.armR.rotation.x = stride * 0.8; parts.armR.rotation.y = 0;
       if (o.windup) parts.armR.rotation.x = -2.4;
       else if (f.swing > 0) { const s = 1 - f.swing / 0.3; parts.armR.rotation.x = -1.35; parts.armR.rotation.y = 1.5 - s * 3; }
       else if (o.held) { parts.armL.rotation.x = 0.6; parts.armR.rotation.x = 0.6; body.position.y = -0.3; }
     }
+    // Carried upright by the shoulder where you can see it, and brought level to strike.
+    const rest = f.swing > 0 || o.held || o.dead !== undefined || o.down ? 0 : -1;
+    if (parts.weapon) { parts.weapon.rotation.x = rest * (1.2 + stride * 0.2); parts.weapon.rotation.z = rest * 0.3; }
+    if (parts.weaponL) { parts.weaponL.rotation.x = rest * (1.2 - stride * 0.2); parts.weaponL.rotation.z = rest * -0.3; }
     f.shadow.position.set(f.x, 0.03, f.z);
     if (o.windup && !f.mark) { f.mark = this.alertSrc.createInstance('a'); }
     if (f.mark) { if (!o.windup) { f.mark.dispose(); f.mark = null; } else f.mark.position.set(f.x, 3.1 * root.scaling.y, f.z); }
@@ -163,6 +200,45 @@ export class View {
     return out;
   }
 
+  /** The colour of the air: the time of day, and the land you are in. */
+  private air(w: World, at: Point | null, dt: number) {
+    const day = moodAt(hour(w)), m = makeMap(w.seed);
+    let now = day, land = -1;
+    if (at) {
+      const k = clamp((Math.hypot(at.x, at.z) - (VALLEY - 4)) / 30, 0, 1);
+      if (k > 0) {
+        const bearing = Math.atan2(at.x, at.z), gap = (a: number) => Math.abs(Math.atan2(Math.sin(bearing - a), Math.cos(bearing - a)));
+        const st = m.stations.reduce((best, s) => (gap(s.angle) < gap(best.angle) ? s : best));
+        const light = (day.fog[0] + day.fog[1] + day.fog[2]) / (MOODS.noon.fog[0] + MOODS.noon.fog[1] + MOODS.noon.fog[2]);
+        const there: Mood = { fog: st.land.fog.map((v) => v * light), top: day.top.map((v, i) => v * 0.5 + st.land.fog[i] * light * 0.35), tint: day.tint.map((v, i) => v * st.land.tint[i]) };
+        now = mix(day, there, k * 0.85);
+        if (k > 0.5) land = st.land.id;
+      }
+    }
+    // Ease across the passes, so the sky never snaps.
+    this.mood = this.mood ? mix(this.mood, now, Math.min(1, dt * 1.6)) : now;
+    setMood(this.mood);
+    return land;
+  }
+
+  /** Snow, embers, pollen: whatever drifts where you are. */
+  private drift(land: number, at: Point, dt: number) {
+    if (land !== this.moteLand) {
+      for (const m of this.motes) m.mesh.dispose(); this.motes = []; this.moteLand = land;
+      if (land >= 0) for (let i = 0; i < (this.high ? 90 : 35); i++) this.motes.push({ mesh: this.moteSrc[land].createInstance('o'), x: at.x + (Math.random() - 0.5) * 30, y: Math.random() * 7, z: at.z + (Math.random() - 0.5) * 30, p: Math.random() * 6 });
+    }
+    if (land < 0) return;
+    const fall = LANDS[land].mote.fall;
+    for (const m of this.motes) {
+      m.y -= fall * dt; if (m.y < 0) m.y += 7; else if (m.y > 7) m.y -= 7;
+      m.x += Math.sin(this.time + m.p) * 0.4 * dt; m.z += Math.cos(this.time * 0.7 + m.p) * 0.4 * dt;
+      // Keep the cloud of them around the hero.
+      if (m.x - at.x > 15) m.x -= 30; else if (at.x - m.x > 15) m.x += 30;
+      if (m.z - at.z > 15) m.z -= 30; else if (at.z - m.z > 15) m.z += 30;
+      m.mesh.position.set(m.x, m.y, m.z);
+    }
+  }
+
   render(w: World, dt: number) {
     this.load(w);
     this.time += dt; this.frame++;
@@ -171,6 +247,8 @@ export class View {
     else { this.cam.yaw += dt * 0.06; this.cam.pitch = 0.5; this.cam.update({ x: 0, z: 0, facing: this.cam.yaw }, dt, false, false, 24); }
 
     for (const a of w.actors) {
+      // Nothing that far off can be seen through the haze.
+      if (me && !isBoss(a.kind) && Math.hypot(a.x - me.x, a.z - me.z) > 100) continue;
       if (a.dead && a.persona && a.deadT > 3) {
         if (!this.graves.has(a.id)) { const g = this.graveSrc.createInstance('g' + a.id); g.position.set(a.x, 0, a.z); this.graves.set(a.id, g); }
         continue;
@@ -179,9 +257,40 @@ export class View {
       this.pose(f, a, dt, { dead: a.dead ? a.deadT : undefined, windup: a.state === 'windup', hurt: a.hurtT > 0, held: a.state === 'held' });
     }
     for (const p of w.players) {
-      const f = this.figure('p' + p.slot, heroLook(p.slot), p);
-      this.pose(f, p, dt, { down: p.downT > 0, dodge: p.dodgeT, hurt: p.hurtT > 0 });
+      const f = this.figure('p' + p.slot, heroLook(p), p);
+      this.pose(f, p, dt, { down: p.downT > 0, dodge: p.dodgeT, hurt: p.hurtT > 0, y: p.leapT > 0 ? Math.sin((1 - p.leapT / 0.3) * Math.PI) * 2.2 : 0 });
+      // The sweep of the blade, as wide and long as the weapon that makes it.
+      const hand = weaponOf(p), rarity = p.gear.weapon?.rarity ?? 0;
+      let arc = this.swings.get(p.slot);
+      const sweeping = p.atkT > 0.04 && p.atkT < 0.2 && p.downT <= 0;
+      if (arc && (!sweeping || arc.name !== 'sw' + rarity)) { arc.dispose(); this.swings.delete(p.slot); arc = undefined; }
+      if (sweeping) {
+        if (!arc) { arc = this.arcs[rarity].createInstance('sw' + rarity); this.swings.set(p.slot, arc); }
+        const size = hand.reach / 2.6, narrow = hand.arc > 0.5 ? 0.45 : hand.arc <= 0 ? 1.2 : 1;
+        arc.position.set(f.x, 1.05, f.z); arc.rotation.y = p.facing + (p.atkT - 0.12) * (p.chain === 1 ? 5 : -5); arc.scaling.set(size * narrow, 1, size);
+      }
     }
+    // Who your blows are for, and who stands with them.
+    const foe = me ? markOf(w, me) : undefined;
+    this.aim.isVisible = !!foe;
+    let pack = 0;
+    if (foe) {
+      const size = (this.figures.get(foe.id)?.rig.root.scaling.x ?? 1) * (1 + Math.sin(this.time * 5) * 0.05);
+      this.aim.position.set(this.figures.get(foe.id)?.x ?? foe.x, 0.09, this.figures.get(foe.id)?.z ?? foe.z); this.aim.scaling.set(size, 1, size);
+      for (const a of w.actors) {
+        if (a === foe || a.dead || !(foe.pack !== undefined ? a.pack === foe.pack : foe.raid && a.raid)) continue;
+        const ring = this.mates[pack] ?? (this.mates[pack] = this.mate.createInstance('mt' + pack));
+        const big = this.figures.get(a.id)?.rig.root.scaling.x ?? 1;
+        ring.setEnabled(true); ring.position.set(this.figures.get(a.id)?.x ?? a.x, 0.08, this.figures.get(a.id)?.z ?? a.z); ring.scaling.set(big, 1, big);
+        pack++;
+      }
+    }
+    for (let i = pack; i < this.mates.length; i++) this.mates[i].setEnabled(false);
+    this.bursts = this.bursts.filter((b) => {
+      b.t += dt;
+      if (b.t > 0.32) { b.mesh.dispose(); return false; }
+      const r = 0.4 + (b.r - 0.4) * Math.min(1, b.t / 0.24); b.mesh.scaling.set(r, 1, r); return true;
+    });
     for (const [id, f] of this.figures) if (f.seen !== this.frame) { f.rig.dispose(); f.shadow.dispose(); f.mark?.dispose(); this.figures.delete(id); }
 
     const goals = this.goals(w);
@@ -209,9 +318,10 @@ export class View {
     });
 
     const v = this.valley!;
-    v.setBurnt(w.burnt);
+    v.setBurnt(w.burnt); v.cull(me?.x ?? 0, me?.z ?? 0);
     v.flame.scaling.set(1 + Math.sin(this.time * 13) * 0.08, 1 + Math.sin(this.time * 9) * 0.22, 1 + Math.cos(this.time * 11) * 0.08); v.flame.rotation.y = this.time;
-    setMood(moodAt(hour(w)));
+    const land = this.air(w, me ?? null, dt);
+    if (me) this.drift(land, me, dt);
     this.mats.sky.setFloat('time', this.time); this.mats.water.setFloat('time', this.time);
 
     this.camera.position.set(this.cam.x, this.cam.y, this.cam.z);
@@ -228,6 +338,6 @@ export class View {
   /** Screen position in CSS pixels, or null if behind the camera. */
   screen(x: number, y: number, z: number) {
     const q = this.cam.project(x, y, z, this.aspect);
-    return q.front && q.depth < 45 ? { x: q.x * this.canvas.clientWidth, y: q.y * this.canvas.clientHeight, depth: q.depth } : null;
+    return q.front && q.depth < 48 ? { x: q.x * this.canvas.clientWidth, y: q.y * this.canvas.clientHeight, depth: q.depth } : null;
   }
 }

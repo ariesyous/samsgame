@@ -4,21 +4,31 @@ A free 3D role-playing game that runs in the browser, on computers and phones, a
 
 ## How it plays
 
-You arrive in Emberwick and have about an hour's adventure ahead of you, in three chapters:
+You arrive in Emberwick and work through eight chapters. The first three happen in the valley around the village. The other five each open a new land beyond it, with its own waystation, people, monsters and boss.
 
-1. **The Howling Wood**: arm yourself, fence the village and hunt Old Greyjaw.
-2. **The Chief's Due**: mine iron, forge mail and cross the river after the bandit chief.
-3. **What Sleeps Below**: forge the Emberblade, ring the bell, survive the long night and end the Hollow King.
+| Chapter | Where | Ends with |
+|---|---|---|
+| 1. The Howling Wood | the valley | Old Greyjaw |
+| 2. The Chief's Due | the valley | the bandit chief |
+| 3. What Sleeps Below | the valley | the Hollow King |
+| 4. Silk and Thorn | the Thornwood | the Broodmother |
+| 5. The Drowned Parish | Mirefen | Grandmother Mire |
+| 6. The Hoarfather | Frostreach | Hrimgar the Hoarfather |
+| 7. Ash on the Wind | the Cinder Waste | Vyrakka, the Ash Drake |
+| 8. The Pale Crown | the Barrowlands | the Pale Regent |
 
-The next step is always shown at the top left, with a gold arrow to where it is.
+The story finishing does not end the world. The village goes on, bounties keep coming, and each boss returns as a stronger echo two days after it falls. The next step is always shown at the top left, with a gold arrow to where it is.
 
-- **Gather** wood, stone, iron, herbs, pelts and ember shards by striking things.
-- **Forge** three tiers of blade and armour, **brew** healing draughts, and **build** a palisade, granary, watchtower, training yard and braziers that defend the village.
+- **Fight.** Your weapon is a blade, axe, spear, maul or daggers, and each swings differently. Three skills open at levels 3, 6 and 10: Leap Strike, Ember Bolt and Whirlwind. A gold ring marks who you are fighting, red rings mark the rest of their pack, and the top of the screen names them.
+- **Gear up.** Weapon, helm, armour and charm, in five rarities, all shown on your hero. Find it, buy it, or forge it from what you gather, then temper it up to +5. The **bag** holds 30 things to wear, sell or break down.
+- **Explore.** The **map** shows the whole world. Walk up to a waystone to wake it, then travel there from anywhere. Look out for chests.
+- **Take bounties** from a board at any hearth or waystation, three at a time.
+- **Gather** by striking things, **brew** healing draughts, and **build** works that defend the village.
 - **Level up** and pick one of three perks.
-- **Help the villagers.** Twelve of them have their own story, voice and favour to ask, marked with a `!`, and each repays it with something useful. The chapters ask you to do some of these.
+- **Help people.** Villagers and waystation folk have their own stories and favours, marked with a `!`.
 - **Food, safety and morale** feed each other. Raided farms mean hunger, hunger means theft and desertion, fewer hands mean more raids. When morale is high, newcomers arrive.
-- **Death**: villagers die for good, and their quests with them. You wake by the hearth weakened, your coin and materials where you fell, and half a day gone. With friends, one of them can hold Use to get you up first.
-- If fewer than three villagers remain, Emberwick falls and that world is over.
+- **Death**: villagers die for good, and their quests with them. You wake by the hearth or a waystone, weakened. With friends, one of them can hold Use to get you up first.
+- The village never ends. If fewer than three villagers remain, newcomers move into the empty houses.
 
 A **world seed** such as `EMB2-7KQ4M` fixes the valley, who lives where, their names and how they feel about each other. Friends using the same code get the same start.
 
@@ -41,18 +51,24 @@ Open the menu, choose **Play with friends** and send the code or link. Up to fou
 | | Keyboard and mouse | Gamepad | Touch |
 |---|---|---|---|
 | Move | WASD | Left stick | Left thumb |
-| Look | Mouse or arrow keys | Right stick | Drag on the right |
+| Look | Drag with the mouse, or arrow keys | Right stick | Drag on the right |
 | Fight and gather | Left click or J | X or right trigger | Hit |
-| Dodge | Space, Shift or right click | B or right bumper | Dodge |
+| Mark a foe | Click it | | Tap it |
+| Skills | 1, 2, 3 | Left bumper, right bumper, left trigger | Leap, Bolt, Whirl |
+| Dodge | Space, Shift or right click | B | Dodge |
 | Talk, pick up, forge, build, revive | E | A | Use |
 | Drink a draught | Q | Y | Drink |
+| Map | M | D-pad up | Map, or tap the little map |
+| Bag | B or I | D-pad down | Bag |
 | Quests / menu | Tab / Esc | Back / Start | On-screen buttons |
+
+The mouse cursor stays visible. If you would rather move the mouse to look, set **Mouse: captured** in the menu; Esc gives the cursor back.
 
 **Graphics** can be High or Low on the title screen. Phones start on Low.
 
 ## Saving
 
-The world is saved in your browser every few seconds. **Export save** writes it to a file, which you can keep or send to someone to carry on from.
+The world is saved in your browser every few seconds. **Export save** writes it to a file, which you can keep or send to someone to carry on from. Saves from the three-chapter version carry over, hero and village included.
 
 ## Development
 
@@ -63,7 +79,7 @@ npm test         # simulation, campaign, co-op and AI-gate tests
 npm run build    # type check and build to dist/
 ```
 
-- `src/sim` is the whole game with no graphics: `gen.ts` (seeds), `world.ts` (walking, fighting and bosses), `rpg.ts` (chapters, gear, perks, works and villager quests), `stories.ts` (the twelve villagers), `life.ts` (deeds, village numbers, missions, raids), `orders.ts` (the gate for player commands and AI).
+- `src/sim` is the whole game with no graphics: `gen.ts` (seeds and the map), `lands.ts` (the five outer lands), `foes.ts` (monsters and bosses), `items.ts` (gear), `stats.ts` (skills and what gear adds up to), `world.ts` (walking, fighting and bosses), `rpg.ts` (chapters, perks, works, bounties and villager quests), `stories.ts` (the villagers), `life.ts` (deeds, village numbers, missions, raids), `orders.ts` (the gate for player commands and AI).
 - `tests/bot.ts` plays the whole campaign, which is how the balance is checked.
 - `src/ai` talks to OpenRouter. `src/net` is co-op: only the host simulates. `src/render` draws a small picture and scales it up with hard pixels.
 

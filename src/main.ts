@@ -11,7 +11,7 @@ import { command, smalltalk } from './sim/orders';
 import { CHAPTERS } from './sim/rpg';
 import { loadWorld, parse, serialize, storeWorld } from './sim/save';
 import { Btn, byId, type Ev, hour, TICK, type World } from './sim/types';
-import { addPlayer, createWorld, removePlayer, step, useTarget } from './sim/world';
+import { addPlayer, createWorld, hostileToPlayer, removePlayer, step, useTarget } from './sim/world';
 import { type App, Hud } from './ui/hud';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -35,10 +35,7 @@ const app: App = {
   input, view, me, name,
   world: () => world,
   setName: (v) => localStorage.setItem('ew.name', v.trim().slice(0, 14) || 'Wanderer'),
-  resume() {
-    if (world?.over) return hud.over(world);
-    hud.close(); input.clear(); input.playing = true; input.capture();
-  },
+  resume() { hud.close(); input.clear(); input.playing = true; input.capture(); },
   quit() {
     void keep().then(() => { hangUp(); title(); });
   },
@@ -140,8 +137,9 @@ function enter(w: World) {
   const p = me(); if (p) view.cam.snap(p);
   if (input.device === 'touch') document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
   input.capture();
-  if (w.over) hud.over(w);
-  else hud.toast(`Day ${Math.floor(w.time) + 1} in Emberwick`);
+  hud.toast(`Day ${Math.floor(w.time) + 1} in Emberwick`);
+  // A hero from before the world grew is told what is new, once.
+  if (w.grew && !guest) { delete w.grew; hud.news(); }
   void keep();
 }
 
@@ -176,7 +174,7 @@ function think(w: World) {
 function report(list: Ev[]) {
   if (!list.length || !world) return;
   const p = me(); if (!p) return;
-  view.events(list); sound.events(list, p);
+  view.events(list); sound.events(list, p); hud.floats(list, p.slot);
   for (const e of list) {
     const mine = e.slot === undefined || e.slot === p.slot;
     if (e.k === 'quest') { if (mine) hud.toast(e.slot === undefined ? `New mission: ${e.text}` : e.text!); }
@@ -185,7 +183,11 @@ function report(list: Ev[]) {
     else if (e.k === 'chapter') { const c = CHAPTERS[world.chapter - 1]; hud.banner(e.text!, c?.intro, 9); if (!guest) void keep(); }
     else if (e.k === 'boss') hud.toast(e.text!, 'bad');
     else if (e.k === 'craft') { if (mine) hud.toast(e.text!, 'good'); }
-    else if (e.k === 'won') { void keep(); hud.won(world); }
+    // There is no ending: the last chapter closes and the world carries on.
+    else if (e.k === 'won') { hud.banner(e.text!, 'The world is still yours. There are bounties to claim and old foes stirring.', 10); if (!guest) void keep(); }
+    else if (e.k === 'loot') { if (mine) hud.toast(`Found: ${e.text}`, `loot r${e.n}`); }
+    else if (e.k === 'way') { hud.banner(e.text!, 'Travel here from the map (M).'); if (!guest) void keep(); }
+    else if (e.k === 'travel') { if (mine) { view.cam.snap(p); hud.toast(`You travel to ${e.text}`); } }
     else if (e.k === 'done') hud.toast(e.text!, 'good');
     else if (e.k === 'fail') hud.toast(`Failed: ${e.text}`, 'bad');
     else if (e.k === 'raid') hud.toast(e.text!, 'bad');
@@ -196,7 +198,6 @@ function report(list: Ev[]) {
     } else if ((e.k === 'toast' || e.k === 'coin') && mine && e.text) hud.toast(e.text);
     else if (e.k === 'down' && !mine) hud.toast(e.text!, 'bad');
     else if (e.k === 'revive') hud.toast(e.text!, 'good');
-    else if (e.k === 'over') { void keep(); input.playing = false; hud.over(world); }
     if (e.k === 'hurt' && e.slot === p.slot && input.device === 'touch' && navigator.userActivation?.hasBeenActive) navigator.vibrate?.(40);
   }
 }
@@ -211,7 +212,7 @@ function advance(dt: number) {
   while (bank >= TICK) {
     bank -= TICK;
     const f = hud.open ? { mx: 0, mz: 0, buttons: 0 } : input.sample(view.cam.yaw);
-    if (guest) { guest.tick(f); world = guest.world!; report(guest.drain()); if (world.over && !hud.open) hud.over(world); continue; }
+    if (guest) { guest.tick(f); world = guest.world!; report(guest.drain()); continue; }
     if (host) host.tick(f); else step(world, { 0: f });
     report(world.events); world.events = [];
     think(world);
@@ -222,13 +223,27 @@ function advance(dt: number) {
 input.onMenu = () => { if (!playing) return; if (!hud.open) hud.menu(); else app.resume(); };
 input.onJournal = () => { if (!playing) return; if (hud.open === 'journal') app.resume(); else if (!hud.open) hud.journal(); };
 input.onNumber = (n) => hud.key(n);
+input.onMap = () => { if (!playing) return; if (hud.open === 'map') app.resume(); else if (!hud.open || hud.open === 'menu' || hud.open === 'bag' || hud.open === 'journal') hud.map(); };
+input.onBag = () => { if (!playing) return; if (hud.open === 'bag') app.resume(); else if (!hud.open || hud.open === 'menu' || hud.open === 'map' || hud.open === 'journal') hud.bag(); };
+/** Mark whichever foe was clicked or tapped, so your blows go to it. */
+input.onTap = (x, y) => {
+  if (!playing || hud.open || !world) return;
+  let best = '', bd = input.device === 'touch' ? 60 : 44;
+  for (const a of world.actors) {
+    if (!hostileToPlayer(a)) continue;
+    const s = view.screen(a.x, 1.1, a.z); if (!s) continue;
+    const d = Math.hypot(s.x - x, s.y - y);
+    if (d < bd) { bd = d; best = a.id; }
+  }
+  if (best) app.command('focus', best);
+};
 input.onUse = () => {
   const p = me();
   if (!playing || hud.open || !world || !p) return;
   const u = useTarget(world, p);
-  if (u?.kind === 'talk' || u?.kind === 'forge' || u?.kind === 'hearth') {
+  if (u?.kind === 'talk' || u?.kind === 'forge' || u?.kind === 'hearth' || u?.kind === 'board') {
     input.release(Btn.Use);
-    if (u.kind === 'talk') hud.talk(u.id); else if (u.kind === 'forge') hud.forge(); else hud.hearth();
+    if (u.kind === 'talk') hud.talk(u.id); else if (u.kind === 'forge') hud.forge(); else if (u.kind === 'board') hud.board(); else hud.hearth();
   }
 };
 
@@ -238,7 +253,7 @@ view.engine.runRenderLoop(() => {
   input.poll();
   const turn = input.look(dt);
   if (playing && !hud.open) view.cam.look(turn.x, turn.y);
-  view.cam.follow = input.device === 'touch' ? 1.6 : input.device === 'pad' ? 1 : 0.35;
+  view.cam.follow = input.device === 'touch' ? 1.6 : input.device === 'pad' || !input.captureMouse ? 1 : 0.35;
   if (!document.hidden) advance(dt);
   const shown = world ?? backdrop;
   view.render(shown, paused() ? 0 : dt);

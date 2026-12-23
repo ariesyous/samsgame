@@ -9,7 +9,7 @@ import { bot } from './bot';
 
 const SEEDS = Array.from({ length: 40 }, (_, i) => cleanSeed(`T${String(i).padStart(4, '0').replace(/[01]/g, 'A')}`));
 /** Whole days pass, raids and all. */
-const run = (w: World, days: number) => { for (let i = 0; i < days && !w.over; i++) { advanceTime(w, 1); w.events = []; } };
+const run = (w: World, days: number) => { for (let i = 0; i < days; i++) { advanceTime(w, 1); w.events = []; } };
 
 function sound(w: World) {
   const ids = w.actors.map((a) => a.id);
@@ -37,6 +37,7 @@ describe('seeds', () => {
       expect(ai).toHaveLength(4);
       for (const a of ai) expect(a.persona!.backstory.length).toBeGreaterThan(30);
       expect(living(w)).toHaveLength(12);
+      expect(w.actors.filter((a) => a.land !== undefined)).toHaveLength(15);
     }
   });
 });
@@ -47,7 +48,7 @@ describe('the living village', () => {
     for (const seed of SEEDS) {
       const w = createWorld(seed);
       run(w, 40); sound(w);
-      if (w.over) fallen++;
+      if (w.chronicle.some((e) => e.text.includes('wagon train'))) fallen++;
       else if (living(w).length >= 10 && w.village.morale > 70) thriving++;
       deserted += w.chronicle.filter((e) => e.text.includes('joined the bandits')).length;
       deaths += w.actors.filter((a) => a.dead).length;
@@ -70,11 +71,17 @@ describe('playing', () => {
   it('can be played from the first morning to the last boss', () => {
     for (const seed of ['EMB2-ABCDE', 'EMB2-PQRST']) {
       const w = createWorld(seed); const p = addPlayer(w, 0, 'Bot');
-      for (let n = 0; n < (DAY * 12) / TICK && !w.over && w.chapter <= CHAPTERS.length; n++) { step(w, { 0: bot(w, n) }); w.events = []; }
+      let was = '';
+      const t0 = Date.now();
+      for (let n = 0; n < (DAY * 60) / TICK && w.chapter <= CHAPTERS.length; n++) {
+        step(w, { 0: bot(w, n) }); w.events = [];
+        const now = `${w.chapter}.${w.step}`;
+        if (now !== was) { was = now; console.log(seed, now, 'day', w.time.toFixed(1), 'level', p.level, 'hp', p.max, 'weapon', p.gear.weapon?.tier, 'armour', p.gear.armour?.tier, 'potions', p.potions, 'coin', p.coin, 's', ((Date.now() - t0) / 1000).toFixed(0)); }
+      }
       expect({ seed, chapter: w.chapter, step: w.step }).toEqual({ seed, chapter: CHAPTERS.length + 1, step: 0 });
-      expect(p.weapon).toBe(3); expect(favoursDone(w)).toBeGreaterThanOrEqual(8); sound(w);
+      expect(favoursDone(w)).toBeGreaterThanOrEqual(18); expect(w.ways).toHaveLength(6); sound(w);
     }
-  }, 120000);
+  }, 400000);
   it('brings a fallen player back with a penalty', () => {
     const w = createWorld(SEEDS[2]); const p = addPlayer(w, 0, 'Ash');
     p.coin = 50; p.mats.wood = 7; p.x = 20; p.z = 20; p.hp = 0; p.downT = 0.1;
@@ -95,6 +102,6 @@ describe('playing', () => {
     const back = parse(serialize(w))!;
     for (let n = 1200; n < 1800; n++) { step(w, { 0: bot(w, n) }); step(back, { 0: bot(back, n) }); }
     expect(serialize(back)).toBe(serialize(w));
-    expect(parse('{"v":2}')).toBeNull(); expect(parse(serialize(w).replace('"v":2', '"v":1'))).toBeNull(); expect(parse('nonsense')).toBeNull();
+    expect(parse('{"v":2}')).toBeNull(); expect(parse(serialize(w).replace('"v":3', '"v":1'))).toBeNull(); expect(parse('nonsense')).toBeNull();
   });
 });

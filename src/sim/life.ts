@@ -2,11 +2,12 @@
  * The village's life: deeds, relationships, the three village numbers, raids, missions and the chronicle.
  * Everything here works on plain data and can run without anyone playing.
  */
+import { FOES } from './foes';
 import { freshName, makeActor, makeMap, makeVillager } from './gen';
 import { nextRandom, pick, range } from './rng';
-import { gainXp, isBoss } from './rpg';
+import { fillBoard, gainXp } from './rpg';
 import {
-  type Actor, byId, clamp, day, type Ev, type EvKind, type Job, type Kind, living, type Plan, type Player, type Point, QUEST_KINDS, type Quest, type QuestIdea, type Side, type Verb, VERBS, type World,
+  type Actor, byId, clamp, day, type Ev, type EvKind, isBoss, type Job, type Kind, living, type Plan, type Player, type Point, QUEST_KINDS, type Quest, type QuestIdea, type Verb, VERBS, type World,
 } from './types';
 
 export const playerKey = (p: { name: string }) => 'p:' + p.name;
@@ -140,19 +141,6 @@ export function perform(w: World, a: Actor, plan: Plan) {
 
 /* ───────────── creatures and newcomers ───────────── */
 
-/** Every sort of body in the valley: how it moves, how hard it hits and how much it takes. */
-export const FOES: Record<Kind, { speed: number; reach: number; damage: number; windup: number; sight: number; hp: number; side: Side; name: string }> = {
-  villager: { speed: 4, reach: 1.9, damage: 11, windup: 0.4, sight: 13, hp: 55, side: 'village', name: 'Villager' },
-  wolf: { speed: 5.4, reach: 1.7, damage: 9, windup: 0.45, sight: 11, hp: 30, side: 'wild', name: 'Wolf' },
-  dire: { speed: 5.8, reach: 2.1, damage: 19, windup: 0.45, sight: 12, hp: 95, side: 'wild', name: 'Black wolf' },
-  bandit: { speed: 4.3, reach: 1.9, damage: 13, windup: 0.5, sight: 10, hp: 50, side: 'bandit', name: 'Bandit' },
-  archer: { speed: 3.8, reach: 12, damage: 15, windup: 0.6, sight: 14, hp: 40, side: 'bandit', name: 'Archer' },
-  hollow: { speed: 3.4, reach: 2.1, damage: 27, windup: 0.7, sight: 12, hp: 140, side: 'wild', name: 'Hollow' },
-  greyjaw: { speed: 5, reach: 2.8, damage: 20, windup: 0.6, sight: 18, hp: 800, side: 'wild', name: 'Old Greyjaw' },
-  chief: { speed: 3.9, reach: 3, damage: 32, windup: 0.7, sight: 18, hp: 2400, side: 'bandit', name: 'Chief' },
-  king: { speed: 3.3, reach: 3.4, damage: 40, windup: 0.8, sight: 20, hp: 4600, side: 'wild', name: 'The Hollow King' },
-};
-
 export function spawn(w: World, kind: Kind, at: Point, jitter = 0): Actor {
   const f = FOES[kind], pos = { x: at.x + range(w, -jitter, jitter), z: at.z + range(w, -jitter, jitter) };
   const a = makeActor(kind[0] + w.nextId++, f.name, kind, f.side, pos, f.hp);
@@ -171,6 +159,15 @@ function newcomer(w: World) {
   const a = makeVillager(w, makeMap(w.seed), id, name, job, folk.filter((x) => x.ai).length < 4, w.nextId);
   w.actors.push(a);
   note(w, `${name}, a ${job}, has come to live in Emberwick.`, 'good');
+}
+
+/** The village never ends. If too few are left, others come to take up the empty houses. The dead stay dead. */
+export function resettle(w: World) {
+  if (living(w).length >= 3) return;
+  for (let i = living(w).length; i < 6; i++) newcomer(w);
+  w.village.food = Math.max(w.village.food, 45); w.village.safety = Math.max(w.village.safety, 40); w.village.morale = Math.max(w.village.morale, 40);
+  note(w, 'The houses stood nearly empty, until a wagon train saw the smoke and stayed.', 'info');
+  w.rev++;
 }
 
 /* ───────────── missions ───────────── */
@@ -311,8 +308,8 @@ function settleRaid(w: World) {
 
 function economy(w: World) {
   const folk = living(w), n = (j: Job) => folk.filter((a) => a.job === j && a.state !== 'held').length;
-  const bandits = w.actors.filter((a) => !a.dead && a.side === 'bandit').length;
-  shift(w, 'food', n('farmer') * 6 + (n('trader') && w.village.safety > 35 ? 6 : 0) + (w.built.includes('granary') ? 4 : 0) - folk.length * 2);
+  const bandits = w.actors.filter((a) => !a.dead && a.side === 'bandit' && a.pack === undefined).length;
+  shift(w, 'food', n('farmer') * 6 + (n('trader') && w.village.safety > 35 ? 6 : 0) + (w.built.includes('granary') ? 4 : 0) + (w.built.includes('market') ? 4 : 0) - folk.length * 2);
   shift(w, 'safety', n('guard') * 3 + n('smith') + n('woodcutter') * 0.5 - bandits * 1.4 - 4);
   const { food, safety } = w.village;
   shift(w, 'morale', (food > 45 ? 2 : food < 20 ? -8 : -1) + (safety > 50 ? 2 : safety < 25 ? -6 : -1) + (n('healer') ? 1 : 0) - 1);
@@ -332,6 +329,9 @@ export function newDay(w: World) {
   economy(w);
 
   if (w.village.morale > 50 && living(w).length < 12 && today % 3 === 0) newcomer(w);
+  resettle(w);
+  fillBoard(w, true);
+  for (const [k, t] of Object.entries(w.opened)) if (t <= w.time) delete w.opened[k];
   // The camp draws new blood whether or not anyone is watching.
   if (today % 2 === 0 && w.actors.filter((a) => !a.dead && a.kind === 'bandit').length < 5) spawn(w, 'bandit', makeMap(w.seed).places.camp, 6);
   // The long dead stay dead. Beasts and nameless bandits are cleared away.
@@ -345,9 +345,4 @@ export function newDay(w: World) {
 
   emit(w, 'dawn', { x: 0, z: 0 }, { text: `Day ${today + 1}` });
   w.rev++;
-  if (living(w).length < 3 && !w.over) {
-    w.over = true;
-    note(w, 'Emberwick has fallen. Its hearth is cold.', 'bad');
-    emit(w, 'over', { x: 0, z: 0 });
-  }
 }

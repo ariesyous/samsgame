@@ -4,14 +4,14 @@
  */
 import { makeMap } from '../sim/gen';
 import { clean, command, type Command } from '../sim/orders';
-import { type Ev, type Input, MAX_PLAYERS, NO_INPUT, TICK, type Player, type World } from '../sim/types';
+import { ALL_BUTTONS, type Ev, type Input, MAX_PLAYERS, NO_INPUT, TICK, type Player, type World } from '../sim/types';
 import { addPlayer, removePlayer, step, steer } from '../sim/world';
 
 export interface Pipe { send(text: string): void }
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.max(-1, Math.min(1, v)) * 1000) / 1000 : 0);
 /** The only way input from outside gets in. */
-export const tidy = (i: Partial<Input> | undefined): Input => ({ mx: num(i?.mx), mz: num(i?.mz), buttons: Number.isInteger(i?.buttons) ? (i!.buttons as number) & 15 : 0 });
+export const tidy = (i: Partial<Input> | undefined): Input => ({ mx: num(i?.mx), mz: num(i?.mz), buttons: Number.isInteger(i?.buttons) ? (i!.buttons as number) & ALL_BUTTONS : 0 });
 const read = (text: string): Record<string, unknown> | null => { try { const m = JSON.parse(text); return m && typeof m === 'object' ? m : null; } catch { return null; } };
 
 interface Guesting { pipe: Pipe; slot: number; input: Input; latch: number; talked: number }
@@ -68,11 +68,11 @@ export class Host {
     if (this.ticks % 2) return;
     const w = this.world;
     if (this.guests.size) {
-      // Slow-changing things go in full, at most once a second. The rest goes many times a second.
+      // Slow-changing things, bags among them, go in full at most once a second. The rest goes many times a second.
       if (w.rev !== this.sentRev && this.ticks % 30 === 0) { this.sentRev = w.rev; this.all({ k: 'world', world: w }); }
       const r = (v: number) => Math.round(v * 100) / 100;
       this.all({
-        k: 'snap', time: w.time, village: w.village, over: w.over, chapter: w.chapter, step: w.step, wave: w.wave, zones: w.zones, players: w.players, events: this.events,
+        k: 'snap', time: w.time, village: w.village, chapter: w.chapter, step: w.step, tally: w.tally, wave: w.wave, zones: w.zones, players: w.players.map(({ bag, ...p }) => p), events: this.events,
         actors: w.actors.map((a) => [a.id, r(a.x), r(a.z), r(a.facing), a.hp, a.state, a.dead ? r(a.deadT) : -1, r(a.hurtT), a.say]),
       });
     }
@@ -103,9 +103,10 @@ export class Guest {
     } else if (m.k === 'reply') this.onReply(String(m.id), clean(m.text, 320));
     else if (m.k === 'snap') {
       const w = this.world, mine = this.me;
-      w.time = m.time as number; w.village = m.village as World['village']; w.over = !!m.over;
-      w.chapter = m.chapter as number; w.step = m.step as number; w.wave = m.wave as number; w.zones = m.zones as World['zones'];
-      w.players = m.players as Player[];
+      w.time = m.time as number; w.village = m.village as World['village'];
+      w.chapter = m.chapter as number; w.step = m.step as number; w.tally = m.tally as number; w.wave = m.wave as number; w.zones = m.zones as World['zones'];
+      // Bags are only sent with the whole world, so keep the ones we have.
+      w.players = (m.players as Player[]).map((p) => ({ ...p, bag: w.players.find((q) => q.slot === p.slot)?.bag ?? [] }));
       if (mine) this.adopt(mine);
       const here = new Set<string>();
       for (const [id, x, z, facing, hp, state, deadT, hurtT, say] of m.actors as [string, number, number, number, number, World['actors'][number]['state'], number, number, string][]) {

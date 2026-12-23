@@ -50,11 +50,15 @@ export class Sound {
         case 'fail': this.tune([7, 3, 0, -5], 0.14); break;
         case 'dawn': this.tune([12, 19, 16], 0.25, 0.14); break;
         case 'raid': this.tone('sawtooth', 110, 105, 0.9, 0.25); this.tone('sawtooth', 165, 160, 0.9, 0.18); break;
-        case 'down': case 'over': this.tune([3, 0, -4, -9], 0.2, 0.25); break;
+        case 'down': this.tune([3, 0, -4, -9], 0.2, 0.25); break;
         case 'gather': if (e.slot === me.slot) { this.tone('square', 330, 180, 0.07, 0.18); this.hiss(900, 300, 0.06, 0.2); } break;
         case 'level': if (e.slot === me.slot) this.tune([0, 7, 12, 19], 0.09, 0.25); break;
         case 'goal': case 'craft': this.tune([7, 12, 16, 19], 0.09, 0.22); break;
         case 'chapter': case 'won': this.tune([0, 4, 7, 12, 7, 12, 16], 0.17, 0.25); break;
+        case 'loot': if (e.slot === me.slot) this.tune(e.n! >= 3 ? [7, 12, 19, 24, 31] : e.n! >= 2 ? [12, 19, 24] : [19, 24], 0.07, 0.16); break;
+        case 'way': this.tune([0, 7, 12, 19, 24], 0.12, 0.2); break;
+        case 'travel': this.hiss(300, 3000, 0.5, 0.3); this.tune([12, 19, 24], 0.08, 0.16); break;
+        case 'skill': this.hiss(400, 1800, 0.22, 0.28); this.tone('triangle', 300, 600, 0.18, 0.18); break;
         case 'boss': this.tone('sawtooth', 90, 60, 0.8, 0.3); break;
         case 'slam': this.tone('sawtooth', 90, 35, 0.35, 0.35); this.hiss(500, 80, 0.3, 0.35); break;
         case 'arrow': this.hiss(2600, 900, 0.09, 0.15); break;

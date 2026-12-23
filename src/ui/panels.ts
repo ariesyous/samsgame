@@ -1,0 +1,137 @@
+/**
+ * What is inside the bag, the forge, the shop and the bounty board. Each returns plain HTML; buttons carry
+ * `data-cmd` and `data-id`, which the HUD turns into commands, or `data-item` and `data-set`, which only change what is shown.
+ */
+import { AFFIX_TEXT, BAG_SIZE, baseStat, forgeCost, HANDLING, isUpgrade, itemName, MAX_PLUS, plainItem, RARITY, RARITY_COLOR, salvageYield, sellValue, temperCost, TIER_COLOR, UNIQUES } from '../sim/items';
+import { atBoard, atSmith, atTrader } from '../sim/orders';
+import {
+  BOUNTY_LIMIT, canPay, canTemper, costText, DRAUGHT_PRICE, findItem, forgeTier, maxPotions, PERKS, RES_NAMES, wares, xpNeeded,
+} from '../sim/rpg';
+import { critOf, damageOf, SKILLS, speedOf, swingTime } from '../sim/stats';
+import { type Item, type Mats, type Player, RES, type Slot, SLOTS, WEAPON_TYPES, type WeaponType, type World } from '../sim/types';
+
+export const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const bagLine = (mats: Mats) => RES.filter((r) => mats[r]).map((r) => `<span class="res ${r}">${mats[r]} ${RES_NAMES[r]}</span>`).join('');
+const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
+
+export const SLOT_NAMES: Record<Slot, string> = { weapon: 'Weapon', helm: 'Helm', armour: 'Armour', charm: 'Charm' };
+
+/** What the player has picked out on a panel. */
+export interface Picks { item: number; slot: Slot; type: WeaponType; tier: number }
+export const noPicks = (): Picks => ({ item: 0, slot: 'weapon', type: 'sword', tier: 0 });
+
+/* Little drawings, so a thing can be told apart at a glance. */
+const SHAPES: Record<WeaponType | 'helm' | 'armour' | 'charm', string> = {
+  sword: '<path d="M19 2h3v3L11 16l-3-3z"/><path d="M5 12l7 7-1.6 1.6-2-1.8L5 22l-3-3 3.2-3.4-1.8-2z"/>',
+  axe: '<path d="M4 20l12-14 2 2L6 22z"/><path d="M11 3c4-2 9 0 11 5-1 4-4 6-8 5l1-4-3-3z"/>',
+  spear: '<path d="M2 21L15 8l1.5 1.5L3.5 22.5z"/><path d="M23 1l-2 9-4-1-2-2-1-4z"/>',
+  hammer: '<path d="M3 20l10-11 2 2L5 22z"/><path d="M11 4l5-3 7 7-3 5z"/>',
+  daggers: '<path d="M2 2l4 1 9 9-3 3-9-9z"/><path d="M22 2l-4 1-9 9 3 3 9-9z"/><path d="M13 16l3-3 6 7-2 2zM11 16l-3-3-6 7 2 2z"/>',
+  helm: '<path d="M4 14C4 7 7 3 12 3s8 4 8 11v6h-5v-6h-2v6h-2v-6H9v6H4z"/>',
+  armour: '<path d="M8 3l4 2 4-2 6 4-2 6-3-1v10H7V12l-3 1-2-6z"/>',
+  charm: '<path d="M6 2l6 7 6-7 2 1-6 9a6 6 0 1 1-4 0L4 3z"/>',
+};
+export const icon = (i: { slot: Slot; type?: WeaponType; tier: number }) =>
+  `<svg viewBox="0 0 24 24" fill="${hex(TIER_COLOR[i.tier])}" stroke="#1b1b2f" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${SHAPES[i.slot === 'weapon' ? i.type! : i.slot]}</svg>`;
+
+const statName = (slot: Slot) => (slot === 'weapon' ? 'damage' : slot === 'charm' ? '' : 'health');
+const affixes = (i: Item) => i.affix.map(([a, n]) => `<li>${esc(AFFIX_TEXT[a](n))}</li>`).join('');
+
+/** One square in the bag. */
+const tile = (i: Item, up: boolean, on: boolean, extra = '') =>
+  `<button class="item r${i.rarity}${on ? ' on' : ''}" style="--r:${RARITY_COLOR[i.rarity]}" data-item="${i.id}" aria-label="${esc(itemName(i))}">${icon(i)}<small>${i.tier}${i.plus ? '+' + i.plus : ''}</small>${up ? '<u>▲</u>' : ''}${extra}</button>`;
+
+/** Everything about one thing, set against what you wear now. */
+function detail(w: World, me: Player, item: Item): string {
+  const worn = me.gear[item.slot] === item ? null : me.gear[item.slot];
+  const mine = me.gear[item.slot] === item;
+  const diff = worn && item.slot !== 'charm' ? baseStat(item) - baseStat(worn) : 0;
+  const stat = item.slot === 'charm' ? '' : `<p class="stat"><b>${baseStat(item)}</b> ${statName(item.slot)}${diff ? ` <em class="${diff > 0 ? 'good' : 'warn'}">${diff > 0 ? '▲' : '▼'} ${Math.abs(diff)}</em>` : ''}</p>`;
+  const acts: string[] = [];
+  if (!mine) acts.push(`<button data-cmd="equip" data-id="${item.id}" class="go">Equip</button>`);
+  if (atSmith(w, me) && item.plus < MAX_PLUS) {
+    const c = temperCost(item);
+    acts.push(`<button data-cmd="temper" data-id="${item.id}" ${canTemper(w, me, item) ? '' : 'disabled'}>Temper to +${item.plus + 1}</button><small class="cost">${c.coin} coin, ${esc(costText(c.mats, me.mats))}</small>`);
+  }
+  if (!mine) {
+    if (atTrader(w, me)) acts.push(`<button data-cmd="sell" data-id="${item.id}">Sell for ${sellValue(item)}</button>`);
+    acts.push(`<button data-cmd="salvage" data-id="${item.id}" class="danger">Break down (${esc(costText(salvageYield(item)))})</button>`);
+  }
+  return `<div class="detail" style="--r:${RARITY_COLOR[item.rarity]}">
+    <h3>${esc(itemName(item))}</h3><p class="kind">${RARITY[item.rarity]} ${item.slot === 'weapon' ? HANDLING[item.type!].name : SLOT_NAMES[item.slot].toLowerCase()} · tier ${item.tier}${mine ? ' · worn' : ''}</p>
+    ${stat}<ul class="affix">${affixes(item)}</ul>
+    ${item.slot === 'weapon' ? `<p class="hint">${esc(HANDLING[item.type!].text)}</p>` : ''}${item.unique ? `<p class="hint"><i>${esc(UNIQUES[item.unique].text)}</i></p>` : ''}
+    ${worn ? `<p class="hint">Wearing: ${esc(itemName(worn))}${worn.slot === 'charm' ? '' : ` · ${baseStat(worn)} ${statName(worn.slot)}`}${worn.affix.length ? ` · ${esc(worn.affix.map(([a, n]) => AFFIX_TEXT[a](n)).join(', '))}` : ''}</p>` : ''}
+    <div class="row small">${acts.join('')}</div></div>`;
+}
+
+export function bagHtml(w: World, me: Player, pick: Picks): string {
+  const chosen = findItem(me, pick.item) ?? me.gear.weapon;
+  const slots = SLOTS.map((s) => {
+    const i = me.gear[s];
+    return `<div class="slot">${i ? tile(i, false, i === chosen) : `<span class="item empty"></span>`}<p><small>${SLOT_NAMES[s]}</small><b>${i ? esc(itemName(i)) : 'Nothing yet'}</b></p></div>`;
+  }).join('');
+  const cells = [...me.bag].sort((a, b) => SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot) || b.tier - a.tier || b.rarity - a.rarity)
+    .map((i) => tile(i, isUpgrade(me.gear, i), i === chosen)).join('') + '<span class="item empty"></span>'.repeat(Math.max(0, 16 - me.bag.length));
+  const perks = [...new Set(me.perks)].map((id) => { const n = me.perks.filter((x) => x === id).length; return `<li><b>${esc(PERKS[id].name)}</b>${n > 1 ? ` ×${n}` : ''}<small>${esc(PERKS[id].text)}</small></li>`; }).join('');
+  const skills = SKILLS.map((s) => `<li class="${me.level >= s.level ? '' : 'next'}"><b>${esc(s.name)}</b>${me.level >= s.level ? '' : ` · at level ${s.level}`}<small>${esc(s.text)}</small></li>`).join('');
+  return `<div class="card wide bag"><div class="row head"><h2>Bag</h2><span>Level ${me.level} · ${me.xp}/${xpNeeded(me.level)} experience · <b>${me.coin}</b> coin · <b>${me.potions}</b> draughts</span><button data-a="close">Close</button></div>
+    <div class="bagwrap">
+      <div class="worn">${slots}
+        <p class="stats"><span><b>${Math.round(damageOf(me, w))}</b> damage</span><span><b>${me.max}</b> health</span><span><b>${Math.round(critOf(me) * 100)}%</b> critical</span><span><b>${(1 / swingTime(me)).toFixed(2)}×</b> speed</span><span><b>${speedOf(me).toFixed(1)}</b> run</span></p>
+      </div>
+      <div class="pack"><div class="grid">${cells}</div>
+        <div class="row small"><span class="hint">${me.bag.length}/${BAG_SIZE}. ▲ marks an upgrade.</span><button data-cmd="junk" ${me.bag.some((i) => i.rarity < 2) ? '' : 'disabled'}>Break down the plain ones</button></div>
+        ${chosen ? detail(w, me, chosen) : ''}
+      </div>
+    </div>
+    <p class="bagline">${bagLine(me.mats) || 'No materials yet. Strike fallen timber, rocks and herbs.'}</p>
+    <ul class="cols"><li class="head">Skills</li>${skills}<li class="head">Perks</li>${perks || '<li><small>You pick one each time you gain a level.</small></li>'}</ul></div>`;
+}
+
+export function forgeHtml(w: World, me: Player, pick: Picks): string {
+  const top = forgeTier(w), tier = pick.tier >= 1 && pick.tier <= top ? pick.tier : top, slot = pick.slot;
+  const made = plainItem(0, slot, tier, pick.type); made.rarity = 1;
+  const cost = forgeCost(slot, tier), worn = me.gear[slot];
+  const chips = <T extends string | number>(key: string, list: T[], on: T, text: (v: T) => string) => list.map((v) => `<button data-set="${key}:${v}" class="${v === on ? 'on' : ''}">${text(v)}</button>`).join('');
+  const temper = SLOTS.map((s) => {
+    const i = me.gear[s];
+    if (!i || i.plus >= MAX_PLUS) return '';
+    const c = temperCost(i);
+    return `<div class="craft">${icon(i)}<p><b>${esc(itemName(i))}</b><br><small>${i.tier > top ? 'Beyond this smith, for now.' : `${c.coin} coin · ${esc(costText(c.mats, me.mats))}`}</small></p><button data-cmd="temper" data-id="${i.id}" ${canTemper(w, me, i) ? '' : 'disabled'}>Temper</button></div>`;
+  }).join('');
+  return `<div class="card forge"><div class="row head"><h2>The forge</h2><button data-a="close">Done</button></div>
+    <div class="row small chips">${chips('slot', [...SLOTS], slot, (s) => SLOT_NAMES[s as Slot])}</div>
+    ${slot === 'weapon' ? `<div class="row small chips">${chips('type', [...WEAPON_TYPES], pick.type, (t) => HANDLING[t as WeaponType].name)}</div>` : ''}
+    <div class="row small chips"><span class="hint">Tier</span>${chips('tier', Array.from({ length: top }, (_, i) => i + 1), tier, (n) => String(n))}</div>
+    <div class="craft">${icon(made)}<p><b>${esc(itemName(made))}</b>${slot === 'charm' ? '' : ` · ${baseStat(made)} ${statName(slot)}`}<br>
+      <small>${slot === 'weapon' ? esc(HANDLING[pick.type].text) + ' ' : ''}Comes out Fine, with a bonus of its own.${worn ? ` You wear ${esc(itemName(worn))}${slot === 'charm' ? '' : ` (${baseStat(worn)})`}.` : ''}<br>${esc(costText(cost, me.mats))}</small></p>
+      <button data-cmd="craft" data-id="${slot}:${tier}${slot === 'weapon' ? ':' + pick.type : ''}" class="go" ${canPay(me, cost) ? '' : 'disabled'}>Forge</button></div>
+    ${temper ? `<h3>Temper what you wear</h3>${temper}` : ''}
+    <p class="bagline">${bagLine(me.mats) || 'You have no materials yet.'}</p></div>`;
+}
+
+export function shopHtml(w: World, me: Player): string {
+  const goods = wares(w, me).map((ware, n) => {
+    const i = ware.item, up = isUpgrade(me.gear, i);
+    return `<div class="craft" style="--r:${RARITY_COLOR[i.rarity]}">${icon(i)}<p><b class="rare">${esc(itemName(i))}</b>${up ? ' <em class="good">▲</em>' : ''}<br><small>${i.slot === 'charm' ? 'Charm' : `${baseStat(i)} ${statName(i.slot)}`}${i.affix.length ? ' · ' + esc(i.affix.map(([a, v]) => AFFIX_TEXT[a](v)).join(', ')) : ''}</small></p>
+      <button data-cmd="buy" data-id="${n}" ${ware.sold || me.coin < ware.price || me.bag.length >= BAG_SIZE ? 'disabled' : ''}>${ware.sold ? 'Sold' : `${ware.price} coin`}</button></div>`;
+  }).join('');
+  return `<div class="card"><div class="row head"><h2>Goods for sale</h2><button data-a="close">Done</button></div>
+    <p class="hint">You have <b>${me.coin}</b> coin. New goods each dawn.</p>${goods}
+    <div class="craft"><p><b>Healing draught</b> · you have ${me.potions}/${maxPotions(w)}</p><button data-cmd="draught" ${me.coin >= DRAUGHT_PRICE && me.potions < maxPotions(w) ? '' : 'disabled'}>${DRAUGHT_PRICE} coin</button></div>
+    <button data-a="bag">Sell from your bag</button></div>`;
+}
+
+/** The postings themselves. They go inside the hearth's card, or a waystation's. */
+export function boardHtml(w: World, me: Player): string {
+  const taken = w.bounties.filter((b) => b.taken).length, near = atBoard(w, me);
+  const row = (b: World['bounties'][number]) => {
+    const can = b.kind === 'gather' && me.mats[b.res!] >= b.need;
+    const progress = !b.taken ? '' : b.kind === 'cull' ? ` · ${b.have}/${b.need}` : b.kind === 'gather' ? ` · ${Math.min(b.need, me.mats[b.res!])}/${b.need}` : ' · marked on your map';
+    return `<div class="craft ${b.taken ? 'taken' : ''}"><p><b>${esc(b.title)}</b>${progress}<br><small>${b.coin} coin · ${b.xp} experience · ${RARITY[b.rarity].toLowerCase()} gear or better</small></p>
+      ${!b.taken ? `<button data-cmd="take" data-id="${b.id}" ${near && taken < BOUNTY_LIMIT ? '' : 'disabled'}>Take</button>`
+        : `${can && near ? `<button data-cmd="deliver" data-id="${b.id}" class="go">Hand over</button>` : ''}<button data-cmd="drop" data-id="${b.id}" class="mini">Drop</button>`}</div>`;
+  };
+  return `<p class="hint">Bounties: carry up to ${BOUNTY_LIMIT}. They pay when the deed is done, and new ones go up each dawn.</p>${[...w.bounties].sort((a, b) => Number(b.taken) - Number(a.taken)).map(row).join('')}`;
+}

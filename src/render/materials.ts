@@ -10,7 +10,7 @@ import type { Scene } from '@babylonjs/core/scene';
 const S = ShaderStore.ShadersStore;
 
 /** Distances where haze starts and where it hides everything. */
-export const HAZE = { near: 70, far: 185 };
+export const HAZE = { near: 55, far: 150 };
 
 // Corners snap to whole pixels of the small picture, which gives the old-console wobble. Only things that move
 // use it: on the city, whose road lines and lawns sit centimetres apart, it makes the layers flash through each other.

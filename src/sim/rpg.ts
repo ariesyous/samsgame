@@ -1,26 +1,26 @@
 /**
- * What makes it a game: the campaign and its next step, experience and perks, the bag, the forge,
- * the village works, and each villager's own quest.
+ * What makes it a game: the campaign and its next step, experience and perks, the bag and the forge,
+ * the village works, the bounty board and each villager's own quest.
  */
-import { makeMap } from './gen';
+import { FOES } from './foes';
+import { type GameMap, landAt, makeMap } from './gen';
+import { BAG_SIZE, forgeCost, isUpgrade, itemName, makeItem, makeUnique, MAX_PLUS, type Recipe, salvageYield, sellValue, temperCost, UNIQUES } from './items';
+import { LANDS } from './lands';
 import { emit, feel, note, playerKey, remember } from './life';
-import { nextRandom } from './rng';
+import { nextRandom, pick, range } from './rng';
+import { count, luckOf, maxHp, SKILLS } from './stats';
 import { type Tale, TALES, type Task } from './stories';
-import { type Actor, BOSSES, byId, dist, type Kind, type Mats, type Node, type Player, type Point, RES, type Res, type World } from './types';
+import {
+  type Actor, type Bounty, type BossKind, byId, day, dist, type Item, type Kind, type Mats, type MobKind, type Node, type NodeKind, type Player, type Point, RES, type Res, type Slot, type World,
+} from './types';
 
-/* ───────────── gear ───────────── */
+export { count, damageOf, maxHp, speedOf } from './stats';
 
-export const WEAPONS = [
-  { name: 'Rusty sword', damage: 12 }, { name: 'Oakbound blade', damage: 19 }, { name: 'Iron blade', damage: 29 }, { name: 'Emberblade', damage: 42 },
-];
-export const ARMOURS = [{ name: 'Travel clothes', hp: 0 }, { name: 'Hide coat', hp: 35 }, { name: 'Iron mail', hp: 75 }, { name: 'Warded mail', hp: 125 }];
 type Cost = Partial<Mats>;
-export const WEAPON_COST: Cost[] = [{}, { wood: 18, pelt: 6 }, { iron: 18, wood: 16 }, { shard: 18, iron: 14 }];
-export const ARMOUR_COST: Cost[] = [{}, { pelt: 10, wood: 6 }, { iron: 16, pelt: 12 }, { shard: 14, iron: 14 }];
 export const POTION_COST: Cost = { herb: 3 };
-export const MAX_POTIONS = 6;
+export const maxPotions = (w: World) => (w.built.includes('infirmary') ? 10 : 6);
 
-export const RES_NAMES: Record<Res, string> = { wood: 'wood', stone: 'stone', iron: 'iron', herb: 'herbs', pelt: 'pelts', shard: 'ember shards' };
+export const RES_NAMES: Record<Res, string> = { wood: 'wood', stone: 'stone', iron: 'iron', herb: 'herbs', pelt: 'pelts', shard: 'ember shards', silk: 'silk', scale: 'scales', frost: 'rime crystals', obsidian: 'obsidian', bone: 'old bones' };
 export const costText = (c: Cost, have?: Mats) => (Object.entries(c) as [Res, number][]).map(([r, n]) => (have ? `${RES_NAMES[r]} ${Math.min(n, have[r])}/${n}` : `${n} ${RES_NAMES[r]}`)).join(', ');
 export const canPay = (p: Player, c: Cost) => (Object.entries(c) as [Res, number][]).every(([r, n]) => p.mats[r] >= n);
 const pay = (p: Player, c: Cost) => { for (const [r, n] of Object.entries(c) as [Res, number][]) p.mats[r] -= n; };
@@ -32,6 +32,10 @@ export const WORKS: Record<string, Work> = {
   tower: { name: 'Watchtower', text: 'An archer shoots at anything that raids.', cost: { wood: 24, stone: 24 }, from: 2 },
   yard: { name: 'Training yard', text: 'Guards grow tougher and hit harder.', cost: { wood: 20, iron: 12 }, from: 2 },
   brazier: { name: 'Ward braziers', text: 'Cold fire at the edge of the village burns whatever raids it.', cost: { stone: 30, shard: 10 }, from: 3 },
+  market: { name: 'Market stall', text: 'The trader keeps finer goods, and trade feeds the village.', cost: { wood: 40, silk: 12 }, from: 4 },
+  infirmary: { name: 'Infirmary', text: 'Carry four more draughts.', cost: { stone: 30, scale: 14 }, from: 5 },
+  greathearth: { name: 'Great Hearth', text: 'Its warmth goes with you: a tenth more health and damage, everywhere.', cost: { stone: 40, frost: 20 }, from: 6 },
+  beacon: { name: 'Beacon tower', text: 'Lit from end to end of the world. Every bounty pays half again.', cost: { wood: 50, obsidian: 24 }, from: 7 },
 };
 
 /* ───────────── perks ───────────── */
@@ -39,59 +43,125 @@ export const WORKS: Record<string, Work> = {
 export interface Perk { name: string; text: string; max: number; /** Only given by a villager, never offered. */ charm?: boolean }
 export const PERKS: Record<string, Perk> = {
   edge: { name: 'Keen Edge', text: 'Your blows do 15% more.', max: 4 },
-  vigour: { name: 'Hale', text: '25 more health.', max: 4 },
+  vigour: { name: 'Hale', text: '25 more health.', max: 6 },
   swift: { name: 'Fleet', text: 'Move 8% faster.', max: 2 },
-  frenzy: { name: 'Quick Hands', text: 'Swing 12% faster.', max: 3 },
+  frenzy: { name: 'Quick Hands', text: 'Swing 11% faster.', max: 3 },
+  keen: { name: 'Eye for Gaps', text: '6% more critical blows.', max: 4 },
+  focus: { name: 'Clear Head', text: 'Skills return 10% sooner.', max: 3 },
   nimble: { name: 'Nimble', text: 'Dodge again much sooner.', max: 2 },
-  leech: { name: 'Second Wind', text: 'Each kill gives back 6 health.', max: 3 },
+  leech: { name: 'Second Wind', text: 'Each kill gives back 2% of your health.', max: 3 },
   cleave: { name: 'Wide Swing', text: 'Your strikes reach further and wider.', max: 2 },
-  spin: { name: 'Whirlwind', text: 'Every third strike hits all around you.', max: 1 },
-  burn: { name: 'Ember Burst', text: 'Every third strike bursts, hurting all nearby.', max: 2 },
-  gatherer: { name: 'Forager', text: 'One more from every strike on wood, stone and the rest.', max: 2 },
+  spin: { name: 'Cyclone', text: 'Every third strike hits all around you.', max: 1 },
+  burn: { name: 'Ember Burst', text: 'Every third strike bursts, hurting all nearby.', max: 3 },
+  gatherer: { name: 'Forager', text: 'One more from every strike on wood, stone and the rest.', max: 3 },
   scholar: { name: 'Quick Study', text: '20% more experience.', max: 2 },
   apothecary: { name: 'Herbwise', text: 'Potions heal half as much again.', max: 2 },
   warden: { name: 'Captain', text: 'Villagers and towers hit 40% harder.', max: 2 },
-  stone: { name: 'Stoneskin', text: 'Take 10% less harm.', max: 3 },
+  stone: { name: 'Stoneskin', text: 'Take 8% less harm.', max: 4 },
+  paragon: { name: 'Legend', text: '2% more damage and health. There is no end to it.', max: 999 },
   song: { name: 'Marching Song', text: 'Move 12% faster.', max: 1, charm: true },
 };
-export const count = (p: Player, id: string) => p.perks.filter((x) => x === id).length;
-export const maxHp = (p: Player) => 100 + ARMOURS[p.armour].hp + 25 * count(p, 'vigour');
-export const damageOf = (p: Player) => WEAPONS[p.weapon].damage * (1 + 0.15 * count(p, 'edge'));
-export const speedOf = (p: Player) => 6.6 * (1 + 0.08 * count(p, 'swift') + 0.12 * count(p, 'song')) * (p.weakT > 0 ? 0.8 : 1);
-export const wardenOf = (w: World) => 1 + 0.4 * w.players.reduce((n, p) => Math.max(n, count(p, 'warden')), 0);
-export const xpNeeded = (level: number) => 50 + level * 40;
+export const wardenOf = (w: World) => (1 + 0.4 * w.players.reduce((n, p) => Math.max(n, count(p, 'warden')), 0)) * (1 + 0.25 * Math.max(0, w.chapter - 1));
+export const xpNeeded = (level: number) => 50 + level * 40 + 12 * Math.max(0, level - 12) ** 2;
 
-function refit(p: Player) { const max = maxHp(p); if (max > p.max) p.hp += max - p.max; p.max = max; p.hp = Math.min(p.hp, max); }
+export function refit(w: World, p: Player) { const max = maxHp(p, w); if (max > p.max) p.hp += max - p.max; p.max = max; p.hp = Math.min(p.hp, max); }
 
 function offer(w: World, p: Player) {
   if (p.offer.length || !p.pending) return;
-  const pool = Object.keys(PERKS).filter((id) => !PERKS[id].charm && count(p, id) < PERKS[id].max);
+  const pool = Object.keys(PERKS).filter((id) => !PERKS[id].charm && id !== 'paragon' && count(p, id) < PERKS[id].max);
   while (p.offer.length < 3 && pool.length) p.offer.push(pool.splice(Math.floor(nextRandom(w) * pool.length), 1)[0]);
-  if (!p.offer.length) p.pending = 0;
+  if (p.offer.length < 3) p.offer.push('paragon');
 }
 export function takePerk(w: World, p: Player, id: string) {
   if (!p.offer.includes(id)) return;
-  p.perks.push(id); p.offer = []; p.pending--; refit(p); offer(w, p); w.rev++;
+  p.perks.push(id); p.offer = []; p.pending--; refit(w, p); offer(w, p); w.rev++;
 }
 export function gainXp(w: World, p: Player, n: number) {
-  p.xp += Math.round(n * (1 + 0.2 * count(p, 'scholar')));
+  p.xp += Math.round(n * (1 + 0.2 * count(p, 'scholar')) * luckOf(p));
   while (p.xp >= xpNeeded(p.level)) {
     p.xp -= xpNeeded(p.level); p.level++; p.pending++;
-    refit(p); p.hp = p.max; emit(w, 'level', p, { slot: p.slot, text: `Level ${p.level}! Choose a perk.` }); w.rev++;
+    refit(w, p); p.hp = p.max;
+    const learned = SKILLS.find((s) => s.level === p.level);
+    emit(w, 'level', p, { slot: p.slot, text: learned ? `Level ${p.level}! New skill: ${learned.name}` : `Level ${p.level}! Choose a perk.` }); w.rev++;
   }
   offer(w, p);
 }
 
-export function craft(w: World, p: Player, slot: 'weapon' | 'armour') {
-  const next = p[slot] + 1, cost = (slot === 'weapon' ? WEAPON_COST : ARMOUR_COST)[next];
-  if (!cost || next > w.chapter || !canPay(p, cost)) return false;
-  pay(p, cost); p[slot] = next; refit(p);
-  const name = (slot === 'weapon' ? WEAPONS : ARMOURS)[next].name;
-  emit(w, 'craft', p, { slot: p.slot, text: `You now have: ${name}` }); w.rev++;
+/* ───────────── gear and the bag ───────────── */
+
+/** How fine a thing the forges can make. */
+export const forgeTier = (w: World) => Math.min(8, Math.max(1, w.chapter));
+
+/** Put a new thing in the bag. A full bag breaks down the plainest thing instead of losing the best. */
+export function give(w: World, p: Player, item: Item, at: Point = p) {
+  if (!p.gear[item.slot]) { p.gear[item.slot] = item; refit(w, p); }
+  else {
+    p.bag.push(item);
+    if (p.bag.length > BAG_SIZE) {
+      const junk = [...p.bag].sort((a, b) => a.rarity - b.rarity || a.tier - b.tier)[0];
+      salvage(w, p, junk.id);
+      emit(w, 'toast', p, { slot: p.slot, text: `Bag full: broke down ${itemName(junk)}` });
+    }
+  }
+  emit(w, 'loot', at, { slot: p.slot, n: item.rarity, text: `${itemName(item)}${p.bag.includes(item) && isUpgrade(p.gear, item) ? ' ▲ upgrade' : ''}` });
+  w.rev++;
+}
+export const loot = (w: World, p: Player, r: Recipe, at: Point = p) => give(w, p, makeItem(w, w.nextId++, r), at);
+export const treasure = (w: World, p: Player, key: string, at: Point = p) => give(w, p, makeUnique(w.nextId++, key), at);
+
+export function equip(w: World, p: Player, id: number) {
+  const i = p.bag.findIndex((x) => x.id === id); if (i < 0) return false;
+  const item = p.bag[i], was = p.gear[item.slot];
+  p.gear[item.slot] = item;
+  if (was) p.bag[i] = was; else p.bag.splice(i, 1);
+  refit(w, p); w.rev++;
+  return true;
+}
+export function salvage(w: World, p: Player, id: number) {
+  const i = p.bag.findIndex((x) => x.id === id); if (i < 0) return false;
+  for (const [r, n] of Object.entries(salvageYield(p.bag[i])) as [Res, number][]) p.mats[r] += n;
+  p.bag.splice(i, 1); w.rev++;
+  return true;
+}
+export function sell(w: World, p: Player, id: number) {
+  const i = p.bag.findIndex((x) => x.id === id); if (i < 0) return false;
+  p.coin += sellValue(p.bag[i]); p.bag.splice(i, 1); w.rev++;
+  emit(w, 'coin', p, { slot: p.slot });
+  return true;
+}
+/** Break down everything plain at once. Fine things and better are left alone. */
+export function salvageJunk(w: World, p: Player) {
+  for (const i of p.bag.filter((x) => x.rarity === 0 || (x.rarity === 1 && !isUpgrade(p.gear, x)))) salvage(w, p, i.id);
+}
+export const findItem = (p: Player, id: number) => p.bag.find((x) => x.id === id) ?? (Object.values(p.gear) as (Item | null)[]).find((x) => x?.id === id) ?? null;
+export function canTemper(w: World, p: Player, item: Item) {
+  const c = temperCost(item);
+  return item.plus < MAX_PLUS && item.tier <= forgeTier(w) && p.coin >= c.coin && canPay(p, c.mats);
+}
+export function temper(w: World, p: Player, id: number) {
+  const item = findItem(p, id); if (!item || !canTemper(w, p, item)) return false;
+  const c = temperCost(item);
+  p.coin -= c.coin; pay(p, c.mats); item.plus++; refit(w, p); w.rev++;
+  emit(w, 'craft', p, { slot: p.slot, text: `Tempered: ${itemName(item)}` });
+  return true;
+}
+
+export function craft(w: World, p: Player, slot: Slot, tier: number, type: Item['type'] = 'sword') {
+  if (tier < 1 || tier > forgeTier(w)) return false;
+  const cost = forgeCost(slot, tier);
+  if (!canPay(p, cost)) return false;
+  pay(p, cost);
+  const item = makeItem(w, w.nextId++, { slot, type, tier, rarity: 1 });
+  // What you ask the forge for is what you want to wear, unless what you have is plainly better.
+  const worn = p.gear[slot], wear = !worn || isUpgrade(p.gear, item) || tier > worn.tier;
+  p.bag.push(item);
+  if (wear) equip(w, p, item.id);
+  else if (p.bag.length > BAG_SIZE) salvage(w, p, item.id);
+  emit(w, 'craft', p, { slot: p.slot, text: `You forged: ${itemName(item)}` }); w.rev++;
   return true;
 }
 export function brew(w: World, p: Player) {
-  if (p.potions >= MAX_POTIONS || !canPay(p, POTION_COST)) return false;
+  if (p.potions >= maxPotions(w) || !canPay(p, POTION_COST)) return false;
   pay(p, POTION_COST); p.potions++; emit(w, 'craft', p, { slot: p.slot, text: 'Healing draught brewed' }); w.rev++;
   return true;
 }
@@ -101,15 +171,44 @@ export function build(w: World, p: Player, id: string) {
   pay(p, work.cost); w.built.push(id); w.rev++;
   note(w, `${p.name} raised the ${work.name.toLowerCase()}.`, 'good');
   emit(w, 'craft', p, { text: `${work.name} built` });
-  for (const q of w.players) gainXp(w, q, 30);
-  if (id === 'yard') for (const a of w.actors) if (a.job === 'guard' && !a.dead) { a.max += 50; a.hp += 50; }
+  for (const q of w.players) { refit(w, q); gainXp(w, q, 30 * work.from); }
+  if (id === 'yard') for (const a of w.actors) if (a.job === 'guard' && a.land === undefined && !a.dead) { a.max += 50; a.hp += 50; }
   return true;
 }
 export function drink(w: World, p: Player) {
   if (p.potions <= 0 || p.potionT > 0 || p.hp >= p.max || p.downT > 0) return;
   p.potions--; p.potionT = 1.5;
-  p.hp = Math.min(p.max, p.hp + Math.round((45 + p.max * 0.2) * (1 + 0.5 * count(p, 'apothecary'))));
+  p.hp = Math.min(p.max, p.hp + Math.round((45 + p.max * 0.3) * (1 + 0.5 * count(p, 'apothecary'))));
   emit(w, 'drink', p, { slot: p.slot });
+}
+
+/* ───────────── the merchant ───────────── */
+
+export interface Ware { key: string; item: Item; price: number; sold: boolean }
+/** Three things for sale today. The same day shows the same goods. */
+export function wares(w: World, p: Player): Ware[] {
+  const s = { rng: [...w.seed].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) | 0, day(w) * 977 + 13) };
+  const tier = forgeTier(w), fine = w.built.includes('market') ? 1 : 0;
+  return [0, 1, 2].map((i) => {
+    const slot = i === 0 ? 'weapon' : pick(s, ['helm', 'armour', 'charm'] as const);
+    const item = makeItem(s, -(day(w) * 10 + i + 1), { slot, tier, rarity: (nextRandom(s) < 0.2 + 0.3 * fine ? 2 : 1) });
+    const key = `ware:${day(w)}:${i}:${p.name}`;
+    return { key, item, price: sellValue(item) * 5, sold: w.opened[key] !== undefined };
+  });
+}
+export function buy(w: World, p: Player, index: number) {
+  const ware = wares(w, p)[index];
+  if (!ware || ware.sold || p.coin < ware.price || p.bag.length >= BAG_SIZE) return false;
+  p.coin -= ware.price; w.opened[ware.key] = w.time + 1.2;
+  give(w, p, { ...ware.item, id: w.nextId++ });
+  return true;
+}
+export const DRAUGHT_PRICE = 15;
+export function buyDraught(w: World, p: Player) {
+  if (p.coin < DRAUGHT_PRICE || p.potions >= maxPotions(w)) return false;
+  p.coin -= DRAUGHT_PRICE; p.potions++; w.rev++;
+  emit(w, 'coin', p, { slot: p.slot });
+  return true;
 }
 
 /* ───────────── the campaign ───────────── */
@@ -118,16 +217,19 @@ export type Step =
   | { k: 'forge'; title: string; hint: string }
   | { k: 'weapon' | 'armour'; tier: number; title: string; hint: string }
   | { k: 'work'; id: string; title: string; hint: string }
-  | { k: 'bell'; title: string; hint: string }
+  | { k: 'bell'; night: number; title: string; hint: string }
   | { k: 'favours'; n: number; title: string; hint: string }
-  | { k: 'boss'; boss: Kind; title: string; hint: string };
+  | { k: 'reach'; land: number; title: string; hint: string }
+  | { k: 'help'; land: number; n: number; title: string; hint: string }
+  | { k: 'slay'; land: number; n: number; title: string; hint: string }
+  | { k: 'boss'; boss: BossKind; title: string; hint: string };
 
 export const CHAPTERS: { name: string; intro: string; steps: Step[] }[] = [
   {
     name: 'The Howling Wood', intro: 'Something huge leads the wolves. Arm yourself, fence the village, and go after it.',
     steps: [
       { k: 'forge', title: 'Visit the forge', hint: 'The smith is in the village. Follow the gold arrow.' },
-      { k: 'weapon', tier: 1, title: 'Forge a better blade', hint: 'Strike fallen timber for wood. Wolves leave pelts.' },
+      { k: 'weapon', tier: 1, title: 'Forge a better weapon', hint: 'Strike fallen timber for wood. Wolves leave pelts.' },
       { k: 'favours', n: 2, title: 'Earn the village’s trust', hint: 'Do two favours. Look for a villager with a ! above them.' },
       { k: 'work', id: 'palisade', title: 'Raise a palisade', hint: 'Gather wood, then use the hearth.' },
       { k: 'boss', boss: 'greyjaw', title: 'Hunt Old Greyjaw', hint: 'Deep in the forest. Dodge when it charges.' },
@@ -136,7 +238,7 @@ export const CHAPTERS: { name: string; intro: string; steps: Step[] }[] = [
   {
     name: 'The Chief’s Due', intro: 'With the great wolf gone, the bandits grow bold. The quarry holds iron, if you can take it.',
     steps: [
-      { k: 'weapon', tier: 2, title: 'Forge an iron blade', hint: 'Mine iron at the quarry. Watch for archers.' },
+      { k: 'weapon', tier: 2, title: 'Forge an iron weapon', hint: 'Mine iron at the quarry. Watch for archers.' },
       { k: 'work', id: 'tower', title: 'Build a watchtower', hint: 'Wood and stone, then use the hearth.' },
       { k: 'favours', n: 5, title: 'Rally the village', hint: 'Help your neighbours. Five favours done in all.' },
       { k: 'armour', tier: 2, title: 'Forge iron mail', hint: 'Iron and pelts, at the forge.' },
@@ -146,17 +248,70 @@ export const CHAPTERS: { name: string; intro: string; steps: Step[] }[] = [
   {
     name: 'What Sleeps Below', intro: 'The chief was digging in the ruins. The sealed door stands open, and the dead are walking out.',
     steps: [
-      { k: 'weapon', tier: 3, title: 'Forge the Emberblade', hint: 'Ember shards lie in the ruins, and in the dead.' },
+      { k: 'weapon', tier: 3, title: 'Forge an ember weapon', hint: 'Ember shards lie in the ruins, and in the dead.' },
       { k: 'favours', n: 8, title: 'Leave no debts', hint: 'Settle what you can before the night. Eight favours in all.' },
-      { k: 'bell', title: 'Hold the long night', hint: 'When you are ready, ring the bell at the hearth.' },
+      { k: 'bell', night: 0, title: 'Hold the long night', hint: 'When you are ready, ring the bell at the hearth.' },
       { k: 'boss', boss: 'king', title: 'Put the Hollow King to rest', hint: 'He waits in the ruins. Watch the ground.' },
+    ],
+  },
+  {
+    name: 'Silk and Thorn', intro: 'With the valley quiet, the old roads open. Beyond the forest, Thornrest has been calling for help.',
+    steps: [
+      { k: 'reach', land: 0, title: 'Find Thornrest', hint: 'North past the forest. Press M to see the way.' },
+      { k: 'slay', land: 0, n: 12, title: 'Thin the Thornwood', hint: 'Tuskers charge. Spiders are quick.' },
+      { k: 'help', land: 0, n: 2, title: 'Help the folk of Thornrest', hint: 'Two favours, for those with a ! there.' },
+      { k: 'weapon', tier: 4, title: 'Forge a thornsteel weapon', hint: 'Silk from spiders and cocoons, and iron.' },
+      { k: 'boss', boss: 'broodmother', title: 'Burn out the Broodmother', hint: 'At the far end of the wood. Keep moving.' },
+    ],
+  },
+  {
+    name: 'The Drowned Parish', intro: 'Downhill from the farms the ground turns to water, and the water has a mother.',
+    steps: [
+      { k: 'reach', land: 1, title: 'Find Stiltwater', hint: 'Past the farms. Your waystones will carry you home.' },
+      { k: 'help', land: 1, n: 2, title: 'Help the folk of Stiltwater', hint: 'Two favours there.' },
+      { k: 'slay', land: 1, n: 14, title: 'Clear the fen', hint: 'Toads spit: step off the marked ground.' },
+      { k: 'armour', tier: 5, title: 'Forge a scale hauberk', hint: 'Scales from the fen.' },
+      { k: 'boss', boss: 'miremother', title: 'Face Grandmother Mire', hint: 'She is slow, and very patient.' },
+    ],
+  },
+  {
+    name: 'The Hoarfather', intro: 'Something tall is walking the snow above the quarry, and the avalanches follow it down.',
+    steps: [
+      { k: 'reach', land: 2, title: 'Climb to Highwatch', hint: 'Beyond the quarry.' },
+      { k: 'slay', land: 2, n: 14, title: 'Break the rime packs', hint: 'Wraiths throw cold. Brutes slam the ground.' },
+      { k: 'help', land: 2, n: 3, title: 'Help the folk of Highwatch', hint: 'Three favours there.' },
+      { k: 'weapon', tier: 6, title: 'Forge a rimeforged weapon', hint: 'Rime crystals and scales.' },
+      { k: 'boss', boss: 'giant', title: 'Bring down the Hoarfather', hint: 'When both arms rise, be far away.' },
+    ],
+  },
+  {
+    name: 'Ash on the Wind', intro: 'Past the bandit camp the ground still smokes, and something there has finally woken.',
+    steps: [
+      { k: 'reach', land: 3, title: 'Cross the Waste to Kilnhold', hint: 'Past the river and the camp.' },
+      { k: 'help', land: 3, n: 3, title: 'Help the folk of Kilnhold', hint: 'Three favours there.' },
+      { k: 'slay', land: 3, n: 16, title: 'Stand down the burnt company', hint: 'Imps throw fire. Knights do not tire.' },
+      { k: 'armour', tier: 7, title: 'Forge obsidian plate', hint: 'Obsidian from the Waste.' },
+      { k: 'boss', boss: 'drake', title: 'Slay Vyrakka, the Ash Drake', hint: 'The last of its kind. It charges and it rains fire.' },
+    ],
+  },
+  {
+    name: 'The Pale Crown', intro: 'Every old thing you have ended had the same master. He is putting on his crown.',
+    steps: [
+      { k: 'reach', land: 4, title: 'Find the Last Lantern', hint: 'Beyond the ruins.' },
+      { k: 'slay', land: 4, n: 18, title: 'Break the barrow guard', hint: 'Strike between their blows.' },
+      { k: 'weapon', tier: 8, title: 'Forge a barrowbane weapon', hint: 'Old bones and obsidian.' },
+      { k: 'bell', night: 1, title: 'Hold the last night', hint: 'They will come for the village first. Ring the bell at the hearth.' },
+      { k: 'boss', boss: 'regent', title: 'Unmake the Pale Regent', hint: 'Everything you have learned.' },
     ],
   },
 ];
 export const currentStep = (w: World): Step | null => CHAPTERS[w.chapter - 1]?.steps[w.step] ?? null;
 
 /** How many villager quests have been finished, whoever did them. */
-export const favoursDone = (w: World) => Object.values(w.stories).reduce((n, st) => n + (st.stage >> 1), 0);
+export const favoursDone = (w: World, land?: number) => Object.entries(w.stories).reduce((n, [id, st]) => {
+  const a = byId(w, id);
+  return n + (land === undefined || a?.land === land ? st.stage >> 1 : 0);
+}, 0);
 /** Those with something to ask or to be handed, so the arrow can point at them. */
 const waiting = (w: World, p: Player) => w.actors.filter((a) => { const q = questOf(w, a, p); return q && q.state !== 'doing'; });
 
@@ -164,25 +319,56 @@ export function nextStep(w: World) {
   const chapter = CHAPTERS[w.chapter - 1];
   if (!chapter) return;
   const was = chapter.steps[w.step];
-  w.step++; w.rev++;
-  for (const p of w.players) gainXp(w, p, 40);
+  w.step++; w.tally = 0; w.rev++;
+  for (const p of w.players) gainXp(w, p, 40 * w.chapter);
   if (w.step < chapter.steps.length) { emit(w, 'goal', { x: 0, z: 0 }, { text: `Done: ${was.title}` }); return; }
   w.chapter++; w.step = 0;
   note(w, `${chapter.name} is over.`, 'good');
-  if (w.chapter > CHAPTERS.length) { note(w, 'The Hollow King is at rest. Emberwick is saved.', 'good'); emit(w, 'won', { x: 0, z: 0 }); }
-  else emit(w, 'chapter', { x: 0, z: 0 }, { text: `Chapter ${w.chapter}: ${CHAPTERS[w.chapter - 1].name}` });
+  if (w.chapter > CHAPTERS.length) {
+    note(w, 'The Pale Regent is unmade. The world is wide and yours to walk.', 'good');
+    emit(w, 'won', { x: 0, z: 0 }, { text: 'The Pale Regent is unmade' });
+  } else {
+    if (w.chapter === 4) note(w, 'The old roads are open. Five lands lie beyond the valley.', 'good');
+    emit(w, 'chapter', { x: 0, z: 0 }, { text: `Chapter ${w.chapter}: ${CHAPTERS[w.chapter - 1].name}` });
+  }
 }
 
 /** Tick off whatever the players have managed. */
 export function progress(w: World) {
   const s = currentStep(w);
   if (!s) return;
-  if (s.k === 'forge') { const at = makeMap(w.seed).places.smithy; if (w.players.some((p) => dist(p, at) < 4)) nextStep(w); }
-  else if ((s.k === 'weapon' || s.k === 'armour') && w.players.some((p) => p[s.k] >= s.tier)) nextStep(w);
-  else if (s.k === 'work' && w.built.includes(s.id)) nextStep(w);
+  const m = makeMap(w.seed);
   // If the dead or departed have left too few favours to do, do not hold the story up.
-  else if (s.k === 'favours' && (favoursDone(w) >= s.n || (w.players.length > 0 && !w.actors.some((a) => w.players.some((p) => questOf(w, a, p)))))) nextStep(w);
+  const stuck = (land?: number) => w.players.length > 0 && !w.actors.some((a) => (land === undefined || a.land === land) && w.players.some((p) => questOf(w, a, p)));
+  if (s.k === 'forge') { if (w.players.some((p) => dist(p, m.places.smithy) < 4)) nextStep(w); }
+  else if (s.k === 'weapon' || s.k === 'armour') { if (w.players.some((p) => (p.gear[s.k as 'weapon' | 'armour']?.tier ?? 0) >= s.tier)) nextStep(w); }
+  else if (s.k === 'work') { if (w.built.includes(s.id)) nextStep(w); }
+  else if (s.k === 'favours') { if (favoursDone(w) >= s.n || stuck()) nextStep(w); }
+  else if (s.k === 'reach') { if (w.players.some((p) => dist(p, m.stations[s.land].at) < 14)) nextStep(w); }
+  else if (s.k === 'help') { if (favoursDone(w, s.land) >= s.n || stuck(s.land)) nextStep(w); }
+  else if (s.k === 'slay') { if (w.tally >= s.n) nextStep(w); }
   else if (s.k === 'boss' && w.actors.some((a) => a.kind === s.boss && a.dead)) nextStep(w);
+}
+
+/* ───────────── where to find things ───────────── */
+
+/** What leaves each material behind. */
+const DROPPERS = Object.fromEntries(RES.map((r) => [r, (Object.keys(FOES) as Kind[]).filter((k) => FOES[k].drop === r && k !== 'villager')])) as Record<Res, Kind[]>;
+const closest = <T extends Point>(list: T[], from: Point): T | null => { let best: T | null = null, bd = Infinity; for (const t of list) { const d = dist(t, from); if (d < bd) { bd = d; best = t; } } return best; };
+const campsOf = (m: GameMap, kinds: Kind[]) => m.camps.filter((c) => c.kinds.some((k) => kinds.includes(k)));
+function homeOf(m: GameMap, kind: Kind, from: Point): Point {
+  const camps = campsOf(m, [kind]);
+  if (camps.length) return closest(camps, from)!;
+  return kind === 'bandit' || kind === 'archer' ? m.places.camp : kind === 'hollow' ? m.places.ruins : m.places.forest;
+}
+/** The nearest place to get a material. */
+export function sourceOf(w: World, res: Res, p: Point): Point {
+  const m = makeMap(w.seed);
+  const node = closest(w.nodes.filter((n) => n.kind === res && nodeOpen(w, n)), p);
+  const beast = closest(w.actors.filter((a) => !a.dead && !a.raid && DROPPERS[res].includes(a.kind)), p);
+  if (node && (!beast || dist(node, p) <= dist(beast, p))) return node;
+  if (beast) return beast;
+  return DROPPERS[res].length ? homeOf(m, DROPPERS[res][0], p) : p;
 }
 
 /** Where the next step wants you, for the gold arrow. */
@@ -190,39 +376,59 @@ export function stepSpot(w: World, p: Player): Point | null {
   const s = currentStep(w), m = makeMap(w.seed);
   if (!s) return null;
   if (s.k === 'forge') return m.places.smithy;
-  if (s.k === 'favours') {
-    const near = waiting(w, p).sort((a, b) => Number(questOf(w, b, p)!.state === 'ready') - Number(questOf(w, a, p)!.state === 'ready') || dist(a, p) - dist(b, p));
-    if (near[0]?.id && questOf(w, near[0], p)!.state === 'ready') return near[0];
-    // Otherwise whatever a favour in hand still needs.
-    for (const a of w.actors) {
-      const q = questOf(w, a, p); if (q?.state !== 'doing') continue;
-      const t = q.part.task, st = w.stories[a.id];
-      if (t.k === 'fetch') return st.at ?? a;
-      if (t.k === 'hunt') return w.actors.find((o) => !o.dead && !o.raid && (o.kind === t.foe || (t.foe === 'bandit' && o.kind === 'archer'))) ?? m.places[t.foe === 'bandit' ? 'camp' : t.foe === 'hollow' ? 'ruins' : 'forest'];
-      if (t.res === 'pelt') return w.actors.find((o) => !o.dead && !o.raid && (o.kind === 'wolf' || o.kind === 'dire')) ?? m.places.forest;
-      const node = w.nodes.filter((n) => n.kind === t.res && nodeOpen(w, n)).sort((x, y) => dist(x, p) - dist(y, p))[0];
-      if (node) return node;
-    }
-    return near[0] ?? null;
+  if (s.k === 'reach') return m.stations[s.land].at;
+  if (s.k === 'slay') {
+    const near = closest(w.actors.filter((a) => !a.dead && !a.raid && a.side !== 'village' && inLand(m, a, s.land) && dist(a, p) < 60), p);
+    return near ?? closest(m.camps.filter((c) => c.land === s.land && (w.camps[c.id] ?? 0) <= w.time), p) ?? m.stations[s.land].at;
   }
-  if (s.k === 'bell') return w.actors.find((a) => a.raid && !a.dead) ?? m.places.hearth;
+  if (s.k === 'favours' || s.k === 'help') {
+    const mine = (a: Actor) => (s.k === 'help' ? a.land === s.land : a.land === undefined);
+    const near = waiting(w, p).filter(mine).sort((a, b) => Number(questOf(w, b, p)!.state === 'ready') - Number(questOf(w, a, p)!.state === 'ready') || dist(a, p) - dist(b, p));
+    if (near[0] && questOf(w, near[0], p)!.state === 'ready') return near[0];
+    // Otherwise whatever a favour in hand still needs.
+    for (const a of w.actors.filter(mine)) {
+      const q = questOf(w, a, p); if (q?.state !== 'doing') continue;
+      return taskSpot(w, p, a, q.part.task);
+    }
+    return near[0] ?? (s.k === 'help' ? m.stations[s.land].at : null);
+  }
+  if (s.k === 'bell') return closest(w.actors.filter((a) => a.raid && !a.dead), p) ?? m.places.hearth;
   if (s.k === 'boss') return w.actors.find((a) => a.kind === s.boss && !a.dead) ?? bossSpot(w, s.boss);
-  const cost = s.k === 'work' ? WORKS[s.id].cost : (s.k === 'weapon' ? WEAPON_COST : ARMOUR_COST)[s.tier];
-  const short = (Object.entries(cost) as [Res, number][]).find(([r, n]) => p.mats[r] < n)?.[0];
-  if (!short) return s.k === 'work' ? m.places.hearth : m.places.smithy;
-  const nearest = <T extends Point>(list: T[]) => [...list].sort((a, b) => dist(a, p) - dist(b, p))[0] ?? null;
-  if (short === 'pelt') return nearest(w.actors.filter((a) => (a.kind === 'wolf' || a.kind === 'dire') && !a.dead && !a.raid)) ?? m.places.forest;
-  return nearest(w.nodes.filter((n) => n.kind === short && n.left > 0)) ?? (short === 'shard' ? m.places.ruins : short === 'iron' ? m.places.quarry : m.places.forest);
+  if (s.k === 'work') {
+    const short = (Object.entries(WORKS[s.id].cost) as [Res, number][]).find(([r, n]) => p.mats[r] < n)?.[0];
+    return short ? sourceOf(w, short, p) : m.places.hearth;
+  }
+  const slot = s.k as 'weapon' | 'armour';
+  const short = (Object.entries(forgeCost(slot, s.tier)) as [Res, number][]).find(([r, n]) => p.mats[r] < n)?.[0];
+  return short ? sourceOf(w, short, p) : smithSpot(w, p);
 }
+/** Where one task wants you. */
+export function taskSpot(w: World, p: Player, a: Actor, t: Task): Point {
+  const st = w.stories[a.id];
+  if (t.k === 'fetch') return st?.carrier === undefined ? st?.at ?? a : a;
+  if (t.k === 'hunt') {
+    const want = (k: Kind) => k === t.foe || (t.foe === 'bandit' && k === 'archer') || (t.foe === 'wolf' && k === 'dire');
+    return closest(w.actors.filter((o) => !o.dead && !o.raid && want(o.kind)), p) ?? homeOf(makeMap(w.seed), t.foe, p);
+  }
+  return p.mats[t.res] >= t.n ? a : sourceOf(w, t.res, p);
+}
+/** The nearest forge: the village smithy, or a waystation's. */
+export function smithSpot(w: World, p: Point): Point {
+  const m = makeMap(w.seed);
+  return closest<Point>([m.places.smithy, ...w.actors.filter((a) => a.land !== undefined && taleOf(a)?.shop && a.job === 'smith' && w.ways.includes(LANDS[a.land!].key))], p)!;
+}
+const inLand = (m: GameMap, a: Point, land: number) => landAt(m, a.x, a.z)?.land.id === land;
 export function bossSpot(w: World, boss: Kind): Point {
   const m = makeMap(w.seed);
   if (boss === 'greyjaw') return { x: m.places.forest.x * 1.18, z: m.places.forest.z * 1.18 };
-  return boss === 'chief' ? m.places.camp : { x: m.places.ruins.x * 0.93, z: m.places.ruins.z * 0.93 };
+  if (boss === 'chief') return m.places.camp;
+  if (boss === 'king') return { x: m.places.ruins.x * 0.93, z: m.places.ruins.z * 0.93 };
+  return m.stations.find((s) => s.land.boss === boss)!.lair;
 }
 
 /* ───────────── what can be struck ───────────── */
 
-const NODE_YIELD: Record<Node['kind'], number> = { wood: 5, stone: 5, iron: 4, herb: 3, shard: 3 };
+const NODE_YIELD: Record<NodeKind, number> = { wood: 5, stone: 5, iron: 4, herb: 3, shard: 3, silk: 4, scale: 4, frost: 4, obsidian: 4, bone: 4 };
 export const nodeOpen = (w: World, n: Node) => n.left > 0 && (n.kind !== 'iron' || w.chapter >= 2) && (n.kind !== 'shard' || w.chapter >= 3);
 
 export function strikeNode(w: World, p: Player, n: Node) {
@@ -239,14 +445,107 @@ export function makeNodes(w: World) {
   w.nodes = m.nodes.map((n, i) => ({ id: i + 1, kind: n.kind, x: n.x, z: n.z, left: NODE_YIELD[n.kind], back: 0 }));
 }
 
+/* ───────────── chests ───────────── */
+
+export const chestShut = (w: World, i: number) => (w.opened['chest:' + i] ?? 0) <= w.time;
+export function openChest(w: World, p: Player, i: number) {
+  const c = makeMap(w.seed).chests[i];
+  if (!c || !chestShut(w, i)) return;
+  w.opened['chest:' + i] = w.time + 3;
+  const coin = Math.round((12 + c.tier * 9) * (1 + nextRandom(w)) * luckOf(p));
+  p.coin += coin;
+  emit(w, 'coin', c, { slot: p.slot, text: `A chest! +${coin} coin` });
+  if (nextRandom(w) < 0.5) p.potions = Math.min(maxPotions(w), p.potions + 1);
+  loot(w, p, { slot: pick(w, ['weapon', 'helm', 'armour', 'charm'] as const), tier: c.tier, rarity: rarityRoll(w, 0.5) }, c);
+  for (const o of w.players) gainXp(w, o, 15 * c.tier);
+}
+/** Mostly plain, now and then something to shout about. `luck` leans it upward. */
+export function rarityRoll(w: World, luck = 0): number {
+  const n = nextRandom(w) + luck * 0.3;
+  return n > 1.08 ? 4 : n > 0.97 ? 3 : n > 0.82 ? 2 : n > 0.5 ? 1 : 0;
+}
+
+/* ───────────── the bounty board ───────────── */
+
+export const BOUNTY_LIMIT = 3;
+const BEAST_NAMES = ['Old', 'Red', 'One-Eye', 'Grim', 'Mother', 'Black', 'Laughing', 'Starving', 'Scarred', 'Lame'];
+const BEAST_TAILS = ['Fang', 'Jack', 'Tooth', 'Bristle', 'Hide', 'Widow', 'Grin', 'Claw', 'Morrow', 'Sorrow'];
+/** How far out the board dares to send you. */
+function reachOf(w: World): number[] {
+  return LANDS.filter((l) => w.chapter >= l.chapter || w.ways.includes(l.key)).map((l) => l.id);
+}
+function postBounty(w: World, m: GameMap): Bounty {
+  const lands = reachOf(w);
+  const beyond = lands.length > 0 && nextRandom(w) < 0.85;
+  const land = beyond ? lands[Math.max(0, lands.length - 1 - Math.floor(nextRandom(w) * nextRandom(w) * lands.length))] : -1;
+  const mobs: MobKind[] = land >= 0 ? LANDS[land].mobs : (['wolf', 'bandit', 'dire', 'hollow'] as MobKind[]).slice(0, w.chapter >= 3 ? 4 : w.chapter >= 2 ? 3 : 2);
+  const foe = pick(w, mobs), f = FOES[foe], where = land >= 0 ? LANDS[land].name : 'the valley';
+  const tier = Math.max(1, f.tier), roll = nextRandom(w);
+  const base = { id: w.nextId++, have: 0, taken: false, tier };
+  if (roll < 0.4) {
+    const camp = land >= 0 ? pick(w, m.camps.filter((c) => c.land === land)) : null;
+    const spot = camp ?? (foe === 'bandit' ? m.places.camp : foe === 'hollow' ? m.places.ruins : m.places.forest);
+    const name = `${pick(w, BEAST_NAMES)} ${pick(w, BEAST_TAILS)}`;
+    return { ...base, kind: 'elite', foe, name, spot: { x: spot.x + range(w, -5, 5), z: spot.z + range(w, -5, 5) }, need: 1, title: `Wanted: ${name}, a ${f.name.toLowerCase()} of ${where}`, coin: f.coin * 8 + 40, xp: f.xp * 7, rarity: 2 };
+  }
+  if (roll < 0.8 || land < 0) {
+    const need = 6 + Math.floor(nextRandom(w) * 7);
+    return { ...base, kind: 'cull', foe, need, title: `Cull ${need} × ${f.name.toLowerCase()} in ${where}`, coin: f.coin * need + 20, xp: f.xp * Math.ceil(need / 2), rarity: 1 };
+  }
+  const res = pick(w, LANDS[land].nodes.slice(0, 2)) as Res, need = 8 + Math.floor(nextRandom(w) * 7);
+  return { ...base, kind: 'gather', res, need, title: `Supplies: ${need} ${RES_NAMES[res]}`, coin: 30 + tier * need * 2, xp: tier * need * 6, rarity: 1 };
+}
+/** Keep the board full. Postings nobody has taken are swapped for new ones each dawn. */
+export function fillBoard(w: World, fresh = false) {
+  const m = makeMap(w.seed);
+  if (fresh) w.bounties = w.bounties.filter((b) => b.taken);
+  while (w.bounties.filter((b) => !b.taken).length < 4) { w.bounties.push(postBounty(w, m)); w.rev++; }
+}
+export function takeBounty(w: World, id: number) {
+  const b = w.bounties.find((x) => x.id === id);
+  if (!b || b.taken || w.bounties.filter((x) => x.taken).length >= BOUNTY_LIMIT) return false;
+  b.taken = true; w.rev++; fillBoard(w);
+  return true;
+}
+export function dropBounty(w: World, id: number) {
+  const b = w.bounties.find((x) => x.id === id && x.taken);
+  if (!b) return false;
+  w.bounties.splice(w.bounties.indexOf(b), 1);
+  w.actors = w.actors.filter((a) => a.bounty !== id); w.rev++;
+  return true;
+}
+export function payBounty(w: World, b: Bounty, by: Player) {
+  w.bounties.splice(w.bounties.indexOf(b), 1);
+  const rich = w.built.includes('beacon') ? 1.5 : 1;
+  for (const p of w.players) {
+    p.coin += Math.round(b.coin * rich * luckOf(p)); gainXp(w, p, Math.round(b.xp * rich));
+    loot(w, p, { slot: pick(w, ['weapon', 'helm', 'armour', 'charm'] as const), tier: b.tier, rarity: Math.min(4, Math.max(b.rarity, rarityRoll(w, 0.6))) });
+  }
+  note(w, `${by.name} collected a bounty: ${b.title}.`, 'good');
+  emit(w, 'goal', by, { text: `Bounty paid: ${Math.round(b.coin * rich)} coin` });
+}
+/** Hand over a supply bounty at the board. */
+export function deliverBounty(w: World, p: Player, id: number) {
+  const b = w.bounties.find((x) => x.id === id && x.taken);
+  if (!b || b.kind !== 'gather' || p.mats[b.res!] < b.need) return false;
+  p.mats[b.res!] -= b.need; payBounty(w, b, p);
+  return true;
+}
+export function bountyKill(w: World, a: Actor, kind: Kind, by: Player) {
+  for (const b of [...w.bounties]) {
+    if (!b.taken) continue;
+    if (b.kind === 'elite' && a.bounty === b.id) payBounty(w, b, by);
+    else if (b.kind === 'cull' && b.foe === kind) { if (++b.have >= b.need) payBounty(w, b, by); else w.rev++; }
+  }
+}
+
 /* ───────────── villagers’ own quests ───────────── */
 
 export const taleOf = (a: Actor): Tale | undefined => (a.story === undefined ? undefined : TALES[a.story]);
-const FOE_NAMES = { wolf: 'wolves', dire: 'black wolves', bandit: 'bandits', hollow: 'hollows' };
 export function taskText(t: Task, have: number): string {
   if (t.k === 'bring') return `Bring ${t.n} ${RES_NAMES[t.res]} (${Math.min(have, t.n)}/${t.n})`;
-  if (t.k === 'hunt') return `Defeat ${t.n} ${FOE_NAMES[t.foe]} (${Math.min(have, t.n)}/${t.n})`;
-  const place = { forest: 'the forest', quarry: 'the quarry', ruins: 'the ruins', camp: 'the bandit camp', farm: 'the farms' }[t.place];
+  if (t.k === 'hunt') return `Defeat ${t.n} × ${FOES[t.foe].name.toLowerCase()} (${Math.min(have, t.n)}/${t.n})`;
+  const place = { forest: 'the forest', quarry: 'the quarry', ruins: 'the ruins', camp: 'the bandit camp', farm: 'the farms', thorn: 'the Thornwood', mire: 'Mirefen', frost: 'Frostreach', cinder: 'the Cinder Waste', barrow: 'the Barrowlands' }[t.place];
   return have ? `Take ${t.item} back` : `Find ${t.item} at ${place}`;
 }
 
@@ -269,8 +568,15 @@ export function acceptQuest(w: World, p: Player, a: Actor) {
   const st = (w.stories[a.id] ??= { stage: 0, have: 0 });
   st.stage++; st.have = 0; delete st.carrier; delete st.at;
   if (q.part.task.k === 'fetch') {
-    const m = makeMap(w.seed), c = m.places[q.part.task.place], off = q.part.task.place === 'farm' ? 11 : 6;
-    st.at = { x: c.x + (nextRandom(w) - 0.5) * off, z: c.z + (nextRandom(w) - 0.5) * off };
+    const m = makeMap(w.seed), place = q.part.task.place;
+    const station = m.stations.find((s) => s.land.key === place);
+    if (station) {
+      const camp = pick(w, m.camps.filter((c) => c.land === station.land.id && Math.hypot(c.x, c.z) > 140));
+      st.at = { x: camp.x + range(w, -4, 4), z: camp.z + range(w, -4, 4) };
+    } else {
+      const c = m.places[place as 'farm'], off = place === 'farm' ? 11 : 6;
+      st.at = { x: c.x + (nextRandom(w) - 0.5) * off, z: c.z + (nextRandom(w) - 0.5) * off };
+    }
   }
   emit(w, 'quest', a, { text: taskText(q.part.task, 0), slot: p.slot }); w.rev++;
 }
@@ -280,17 +586,26 @@ export function handIn(w: World, p: Player, a: Actor) {
   if (q?.state !== 'ready') return;
   const st = w.stories[a.id];
   if (q.part.task.k === 'bring') p.mats[q.part.task.res] -= q.part.task.n;
+  const index = st.stage >> 1;
   st.stage++; delete st.carrier; delete st.at; w.rev++;
   feel(a, playerKey(p), 30); remember(a, `${p.name} did what I asked.`);
-  for (const o of w.players) { gainXp(w, o, 60); o.coin += 10; }
+  const worth = 60 * q.part.from * q.part.from * 0.5 + 40;
+  for (const o of w.players) { gainXp(w, o, Math.round(worth)); o.coin += 10 * q.part.from; }
   w.village.morale = Math.min(100, w.village.morale + 4);
   emit(w, 'done', a, { text: `${a.name}: quest complete` });
-  if (st.stage < q.tale.parts.length * 2) return;
+  const g = q.part.gift;
+  // Friends share every reward, so no one has to race for it.
+  if (g) for (const o of w.players) {
+    o.coin += g.coin;
+    loot(w, o, { slot: pick(w, ['weapon', 'helm', 'armour', 'charm'] as const), tier: g.tier, rarity: g.rarity }, a);
+  }
+  // The first round of their troubles earns what they promised.
+  const first = q.tale.parts.filter((x) => (q.tale.land === undefined ? !x.gift : true)).length;
+  if (index !== first - 1) return;
   const r = q.tale.reward;
-  // Friends share the reward, so no one has to race for it.
   for (const o of w.players) {
-    o.coin += r.coin ?? 0; o.potions = Math.min(MAX_POTIONS, o.potions + (r.potions ?? 0));
-    if (r.perk) { o.perks.push(r.perk); refit(o); }
+    o.coin += r.coin ?? 0; o.potions = Math.min(maxPotions(w), o.potions + (r.potions ?? 0));
+    if (r.perk) { o.perks.push(r.perk); refit(w, o); }
   }
   note(w, `${p.name} saw ${a.name}'s troubles to an end.`, 'good');
   emit(w, 'goal', a, { text: `Reward: ${r.text}` });
@@ -303,9 +618,11 @@ export function countKill(w: World, kind: Kind) {
     if (task?.k === 'hunt' && (task.foe === kind || (task.foe === 'bandit' && kind === 'archer') || (task.foe === 'wolf' && kind === 'dire'))) { st.have++; w.rev++; }
   }
 }
+/** A kill out in a land counts toward the story, if that is where the story is. */
+export function countSlain(w: World, at: Point) {
+  const s = currentStep(w);
+  if (s?.k === 'slay' && inLand(makeMap(w.seed), at, s.land)) { w.tally++; w.rev++; }
+}
 
-export const XP: Partial<Record<Kind, number>> = { wolf: 9, dire: 18, bandit: 14, archer: 14, hollow: 22, greyjaw: 200, chief: 320, king: 500 };
-export const COIN: Partial<Record<Kind, number>> = { wolf: 2, dire: 5, bandit: 6, archer: 6, hollow: 8, greyjaw: 60, chief: 120, king: 300 };
-export const isBoss = (k: Kind) => BOSSES.includes(k);
 export const towerSpot = (w: World): Point => { const f = makeMap(w.seed).places.farm; return { x: f.x * 0.6 - f.z * 0.16, z: f.z * 0.6 + f.x * 0.16 }; };
-export const emptyBag = (p: Player) => RES.every((r) => !p.mats[r]);
+export const uniqueFor = (kind: Kind) => (UNIQUES[kind] ? kind : null);

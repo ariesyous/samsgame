@@ -4,10 +4,10 @@
  */
 import { makeMap } from './gen';
 import { emit, feel, nameOf, note, openQuests, playerKey, remember, validIdea, validPlan } from './life';
-import { acceptQuest, brew, build, craft, handIn, taleOf, takePerk } from './rpg';
-import { NEWCOMER_LINES } from './stories';
-import { byId, clamp, dist, type Player, type Point, QUEST_KINDS, type QuestKind, type Verb, type World } from './types';
-import { ringBell } from './world';
+import { acceptQuest, brew, build, buy, buyDraught, craft, deliverBounty, dropBounty, equip, handIn, salvage, salvageJunk, sell, takeBounty, takePerk, taleOf, temper } from './rpg';
+import { LANDS_NEWS, NEWCOMER_LINES } from './stories';
+import { byId, clamp, dist, type Player, type Point, QUEST_KINDS, type QuestKind, SLOTS, type Slot, type Verb, WEAPON_TYPES, type WeaponType, type World } from './types';
+import { ringBell, travel } from './world';
 
 /** Plain single-line text, trimmed to size. */
 export function clean(v: unknown, max: number): string {
@@ -67,8 +67,15 @@ export function applyTalk(w: World, p: Player, id: string, said: string, raw: un
   return out;
 }
 
+/* Where you have to be standing for the things that need someone else. */
+const within = (p: Point, at: Point, r = 6.5) => dist(p, at) < r;
+const beside = (w: World, p: Point, job: string) => w.actors.some((a) => a.job === job && !a.dead && a.side === 'village' && within(p, a));
+export const atSmith = (w: World, p: Point) => within(p, makeMap(w.seed).places.smithy) || beside(w, p, 'smith');
+export const atTrader = (w: World, p: Point) => beside(w, p, 'trader');
+export const atBoard = (w: World, p: Point) => within(p, { x: 0, z: 0 }) || makeMap(w.seed).stations.some((s) => within(p, s.at, 14));
+
 /** Everything a player can do from a panel. A friend's game sends these too, so none of it is taken on trust. */
-export const COMMANDS = ['greet', 'provoke', 'accept', 'hand', 'craft', 'brew', 'build', 'perk', 'bell'] as const;
+export const COMMANDS = ['greet', 'provoke', 'accept', 'hand', 'craft', 'brew', 'build', 'perk', 'bell', 'equip', 'salvage', 'junk', 'sell', 'temper', 'buy', 'draught', 'travel', 'focus', 'take', 'drop', 'deliver'] as const;
 export interface Command { c: (typeof COMMANDS)[number]; id: string }
 
 export function command(w: World, p: Player, raw: unknown) {
@@ -76,10 +83,29 @@ export function command(w: World, p: Player, raw: unknown) {
   const { c, id } = raw as Record<string, unknown>;
   if (typeof c !== 'string' || typeof id !== 'string') return;
   if (c === 'perk') return takePerk(w, p, id);
-  const m = makeMap(w.seed);
-  const close = (at: Point, r = 6.5) => dist(p, at) < r;
-  const by = (job: string) => w.actors.some((a) => a.job === job && !a.dead && a.side === 'village' && close(a));
-  if (c === 'craft') { if ((id === 'weapon' || id === 'armour') && (close(m.places.smithy) || by('smith'))) craft(w, p, id); return; }
+  const close = (at: Point) => within(p, at);
+  const by = (job: string) => beside(w, p, job);
+  const smith = () => atSmith(w, p);
+  const trader = () => atTrader(w, p);
+  const board = () => atBoard(w, p);
+  // Your own bag is yours to sort anywhere.
+  if (c === 'equip') { equip(w, p, Number(id)); return; }
+  if (c === 'salvage') { salvage(w, p, Number(id)); return; }
+  if (c === 'junk') return salvageJunk(w, p);
+  if (c === 'sell') { if (trader()) sell(w, p, Number(id)); return; }
+  if (c === 'temper') { if (smith()) temper(w, p, Number(id)); return; }
+  if (c === 'buy') { if (trader()) buy(w, p, Number(id)); return; }
+  if (c === 'draught') { if (trader()) buyDraught(w, p); return; }
+  if (c === 'travel') { travel(w, p, id); return; }
+  if (c === 'focus') { p.focus = byId(w, id) ? id : ''; return; }
+  if (c === 'take') { if (board()) takeBounty(w, Number(id)); return; }
+  if (c === 'drop') { dropBounty(w, Number(id)); return; }
+  if (c === 'deliver') { if (board()) deliverBounty(w, p, Number(id)); return; }
+  if (c === 'craft') {
+    const [slot, tier, type] = id.split(':');
+    if (SLOTS.includes(slot as Slot) && Number.isInteger(Number(tier)) && (type === undefined || WEAPON_TYPES.includes(type as WeaponType)) && smith()) craft(w, p, slot as Slot, Number(tier), type as WeaponType | undefined);
+    return;
+  }
   if (c === 'brew') { if (close({ x: 0, z: 0 }) || by('healer')) brew(w, p); return; }
   if (c === 'build') { if (close({ x: 0, z: 0 })) build(w, p, id); return; }
   if (c === 'bell') { if (close({ x: 0, z: 0 })) ringBell(w); return; }
@@ -90,7 +116,7 @@ export function command(w: World, p: Player, raw: unknown) {
     if (!a.memory.includes(mark)) { remember(a, mark); feel(a, playerKey(p), 3); w.rev++; }
   } else if (c === 'accept') acceptQuest(w, p, a);
   else if (c === 'hand') handIn(w, p, a);
-  else if (c === 'provoke') {
+  else if (c === 'provoke' && a.land === undefined) {
     // Drawing steel on a neighbour. Deliberate, so swords never hit friends by accident.
     a.provoked = true; feel(a, playerKey(p), -60);
     note(w, `${p.name} drew steel on ${nameOf(w, a.id)}.`, 'bad');
@@ -114,7 +140,7 @@ export function smalltalk(w: World, p: Player, id: string, turn = 0, extra: stri
   else lines.push(NEWCOMER_LINES[hashId(a.id) % NEWCOMER_LINES.length]);
   const q = openQuests(w).find((x) => x.giver === a.id);
   if (q) lines.push(`Please, ${q.brief.charAt(0).toLowerCase()}${q.brief.slice(1)}`);
-  if (tale) lines.push(tale.news[clamp(w.chapter, 1, 4) - 1]);
+  if (tale) lines.push(w.chapter >= 4 && a.land === undefined ? LANDS_NEWS[clamp(w.chapter, 4, 9) - 4] : tale.news[clamp(w.chapter, 1, 4) - 1]);
   const { food, safety, morale } = w.village;
   if (food < 30) lines.push('The store is nearly bare. I am trying not to think about winter.');
   if (safety < 35) lines.push('I bar my door at night now. Those raiders get bolder.');

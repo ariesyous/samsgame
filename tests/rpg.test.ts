@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { makeMap } from '../src/sim/gen';
 import { command, smalltalk } from '../src/sim/orders';
-import { currentStep, favoursDone, questOf, taleOf, WEAPON_COST } from '../src/sim/rpg';
+import { forgeCost, plainItem } from '../src/sim/items';
+import { currentStep, favoursDone, questOf, taleOf } from '../src/sim/rpg';
 import { TALES } from '../src/sim/stories';
 import { Btn, living, NO_INPUT, type Player, type Point, TICK, type World } from '../src/sim/types';
 import { addPlayer, createWorld, step } from '../src/sim/world';
@@ -13,7 +14,7 @@ const wait = (w: World, seconds: number, buttons = 0) => { for (let i = 0; i < s
 describe('the villagers', () => {
   it('each have their own story, voice and something to ask', () => {
     const { w, p } = fresh();
-    expect(new Set(living(w).map((a) => a.story)).size).toBe(TALES.length);
+    expect(new Set(living(w).map((a) => a.story)).size).toBe(TALES.filter((t) => t.land === undefined).length);
     const said = living(w).map((a) => smalltalk(w, p, a.id, 0));
     expect(new Set(said).size).toBe(living(w).length);
     for (const a of living(w)) expect(new Set(Array.from({ length: 6 }, (_, i) => smalltalk(w, p, a.id, i))).size).toBe(6);
@@ -35,13 +36,13 @@ describe('the villagers', () => {
 describe('getting stronger', () => {
   it('forges only with the materials, at the forge, and in its chapter', () => {
     const { w, p, m } = fresh();
-    Object.assign(p.mats, WEAPON_COST[1]);
-    command(w, p, { c: 'craft', id: 'weapon' }); expect(p.weapon).toBe(0);
+    Object.assign(p.mats, forgeCost('weapon', 1));
+    command(w, p, { c: 'craft', id: 'weapon:1:sword' }); expect(p.gear.weapon!.tier).toBe(0);
     w.actors = w.actors.filter((a) => a.job !== 'smith');
     stand(p, m.places.smithy);
-    command(w, p, { c: 'craft', id: 'weapon' }); expect(p.weapon).toBe(1); expect(p.mats.wood).toBe(0);
-    Object.assign(p.mats, WEAPON_COST[2]);
-    command(w, p, { c: 'craft', id: 'weapon' }); expect(p.weapon).toBe(1);
+    command(w, p, { c: 'craft', id: 'weapon:1:axe' }); expect(p.gear.weapon).toMatchObject({ tier: 1, type: 'axe' }); expect(p.mats.wood).toBe(0);
+    Object.assign(p.mats, forgeCost('weapon', 2));
+    command(w, p, { c: 'craft', id: 'weapon:2:sword' }); expect(p.gear.weapon!.tier).toBe(1);
   });
   it('gathers by striking', () => {
     const { w, p } = fresh();
@@ -56,6 +57,7 @@ describe('getting stronger', () => {
     p.pending = 1; p.offer = ['edge', 'vigour', 'swift'];
     command(w, p, { c: 'perk', id: 'spin' }); expect(p.perks).toEqual([]);
     command(w, p, { c: 'perk', id: 'vigour' }); expect(p.perks).toEqual(['vigour']); expect(p.max).toBe(125); expect(p.offer).toEqual([]);
+    expect(p.pending).toBe(0);
   });
   it('drinks to heal', () => {
     const { w, p } = fresh();
@@ -70,7 +72,7 @@ describe('the story', () => {
     expect(currentStep(w)!.k).toBe('forge');
     stand(p, m.places.smithy); wait(w, 0.1);
     expect(currentStep(w)!.k).toBe('weapon');
-    p.weapon = 1; wait(w, 0.1);
+    p.gear.weapon = plainItem(w.nextId++, 'weapon', 1); wait(w, 0.1);
     expect(currentStep(w)!.k).toBe('favours');
     for (const a of living(w).slice(0, 2)) w.stories[a.id] = { stage: 2, have: 0 };
     wait(w, 0.1);
@@ -87,6 +89,6 @@ describe('the story', () => {
   it('ignores junk from a panel', () => {
     const { w, p } = fresh();
     for (const junk of [null, 5, 'x', {}, { c: 'craft' }, { c: 'build', id: 'castle' }, { c: 'win', id: '' }, { c: 'accept', id: 'nobody' }]) command(w, p, junk);
-    expect(w.built).toEqual([]); expect(w.chapter).toBe(1); expect(p.weapon).toBe(0);
+    expect(w.built).toEqual([]); expect(w.chapter).toBe(1); expect(p.gear.weapon!.tier).toBe(0);
   });
 });

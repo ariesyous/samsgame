@@ -44,7 +44,7 @@ describe('co-op', () => {
     expect(why).toBe('old'); expect(w.players).toHaveLength(1);
   });
   it('trusts nothing a guest sends', () => {
-    expect(tidy({ mx: 99, mz: NaN, buttons: 255 })).toEqual({ mx: 1, mz: 0, buttons: 15 });
+    expect(tidy({ mx: 99, mz: NaN, buttons: 255 })).toEqual({ mx: 1, mz: 0, buttons: 127 });
     const { w, host, flush } = pair('<img src=x>');
     flush();
     expect(w.players[1].name).not.toMatch(/[<>]/);

@@ -1,10 +1,12 @@
 /**
- * Turns a seed code into a valley and its people. The same code always gives the same start.
- * Changing anything here changes what old codes mean, so bump VERSION when you do.
+ * Turns a seed code into a world and its people. The same code always gives the same start.
+ * Changing how the valley is laid out changes what old codes mean, so bump VERSION when you do.
+ * The lands outside it have their own dice, so they can grow without disturbing the valley.
  */
+import { LANDS, type Land } from './lands';
 import { nextRandom, pick, range } from './rng';
 import { TALES } from './stories';
-import { type Actor, type Job, type Node, type Persona, type Point, RADIUS } from './types';
+import { type Actor, type Job, type MobKind, type NodeKind, type Persona, type Point, RADIUS, VALLEY } from './types';
 
 export const VERSION = 'EMB2';
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -22,26 +24,54 @@ export function hashSeed(s: string): number {
   return h | 0;
 }
 
-export interface Building extends Point { w: number; d: number; h: number; kind: 'house' | 'smithy' | 'healer' | 'hall' | 'barn' | 'tent' | 'ruin'; roof: number }
-export interface Prop extends Point { r: number; s: number }
+export interface Building extends Point { w: number; d: number; h: number; kind: 'house' | 'smithy' | 'healer' | 'hall' | 'barn' | 'tent' | 'ruin' | 'hut'; roof: number; land?: number }
+export interface Prop extends Point { r: number; s: number; land?: number }
 export type Place = 'hearth' | 'farm' | 'forest' | 'quarry' | 'ruins' | 'camp' | 'smithy' | 'healer' | 'hall';
+/** A band of monsters that keeps to one spot. */
+export interface Camp extends Point { id: number; land: number; kinds: MobKind[] }
+export interface Station {
+  land: Land;
+  /** The bearing from the hearth that runs down the middle of the land. */
+  angle: number;
+  /** The waystation, and the old thing's lair. */
+  at: Point; lair: Point;
+}
 export interface GameMap {
   places: Record<Place, Point>;
   buildings: Building[];
   trees: Prop[]; rocks: Prop[];
+  /** Mountains between the lands and round the edge of the world. */
+  peaks: Prop[];
   /** The river is the strip where the distance along (dx,dz) is between lo and hi, except at the bridge. */
-  river: { dx: number; dz: number; lo: number; hi: number; near: Point; far: Point; bridge: Point; half: number };
+  river: { dx: number; dz: number; lo: number; hi: number; near: Point; far: Point; bridge: Point; half: number; end: number };
   fields: { x: number; z: number; w: number; d: number }[];
   /** Where things that can be struck for materials lie. */
-  nodes: { kind: Node['kind']; x: number; z: number }[];
+  nodes: { kind: NodeKind; x: number; z: number }[];
+  stations: Station[];
+  camps: Camp[];
+  chests: (Point & { tier: number })[];
+  /** Solid things near a spot. */
+  near(x: number, z: number): Prop[];
 }
+
+/** A waystation keeps monsters out this far. */
+export const WARD = 15;
 
 export const along = (m: GameMap, x: number, z: number) => x * m.river.dx + z * m.river.dz;
 export const across = (m: GameMap, x: number, z: number) => x * m.river.dz - z * m.river.dx;
 export const isWater = (m: GameMap, x: number, z: number) => {
   const a = along(m, x, z);
-  return a > m.river.lo && a < m.river.hi && Math.abs(across(m, x, z)) > m.river.half;
+  return a > m.river.lo && a < m.river.hi && Math.abs(across(m, x, z)) > m.river.half && x * x + z * z < m.river.end * m.river.end;
 };
+const gap = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+/** Which land this spot is in, or null in the valley. */
+export function landAt(m: GameMap, x: number, z: number): Station | null {
+  if (Math.hypot(x, z) < VALLEY + 8) return null;
+  const a = Math.atan2(x, z);
+  let best = m.stations[0];
+  for (const s of m.stations) if (Math.abs(gap(a, s.angle)) < Math.abs(gap(a, best.angle))) best = s;
+  return best;
+}
 
 const cache = new Map<string, GameMap>();
 export function makeMap(seed: string): GameMap {
@@ -60,10 +90,10 @@ export function makeMap(seed: string): GameMap {
     smithy: { x: 0, z: 0 }, healer: { x: 0, z: 0 }, hall: { x: 0, z: 0 },
   };
   const dir = at(ca, 1);
-  const river = { dx: dir.x, dz: dir.z, lo: 40, hi: 48, half: 3.2, near: at(ca, 37), far: at(ca, 51), bridge: at(ca, 44) };
+  const river = { dx: dir.x, dz: dir.z, lo: 40, hi: 48, half: 3.2, near: at(ca, 37), far: at(ca, 51), bridge: at(ca, 44), end: VALLEY + 6 };
 
   const buildings: Building[] = [];
-  const add = (p: Point, w: number, d: number, h: number, kind: Building['kind'], roof: number) => { buildings.push({ x: p.x, z: p.z, w, d, h, kind, roof }); return buildings.length - 1; };
+  const add = (p: Point, w: number, d: number, h: number, kind: Building['kind'], roof: number, land?: number) => { buildings.push({ x: p.x, z: p.z, w, d, h, kind, roof, ...(land === undefined ? {} : { land }) }); return buildings.length - 1; };
   // Buildings sit between the roads, in two rings.
   const roofs = [0xb0503c, 0x8a5a3a, 0x4f7a6a, 0x6a5a8a, 0xc08a3a];
   const lots: Point[] = [];
@@ -81,8 +111,9 @@ export function makeMap(seed: string): GameMap {
 
   const fields = [-1, 1].map((side) => { const c = places.farm; return { x: c.x + Math.cos(fa) * 7.5 * side, z: c.z - Math.sin(fa) * 7.5 * side, w: 10, d: 10 }; });
 
+  const inStrip = (x: number, z: number) => { const l = x * river.dx + z * river.dz; return l > river.lo - 2 && l < river.hi + 2; };
   const clear = (x: number, z: number, r: number) =>
-    Math.hypot(x, z) > 30 && !(along({ river } as GameMap, x, z) > river.lo - 2 && along({ river } as GameMap, x, z) < river.hi + 2) &&
+    Math.hypot(x, z) > 30 && !inStrip(x, z) &&
     Object.entries(places).every(([k, p]) => Math.hypot(x - p.x, z - p.z) > (k === 'forest' ? 3 : k === 'farm' ? 17 : 12) + r) &&
     // Keep the roads from the village open.
     spokes.every((a) => { const d = at(a, 1), t = x * d.x + z * d.z; return t < 0 || Math.abs(x * d.z - z * d.x) > 3.5 + r; });
@@ -91,23 +122,22 @@ export function makeMap(seed: string): GameMap {
   const scatter = (list: Prop[], n: number, place: () => Point, r: number) => {
     for (let tries = 0, made = 0; made < n && tries < n * 12; tries++) {
       const p = place(), size = range(s, 0.75, 1.35);
-      if (Math.hypot(p.x, p.z) > RADIUS || !clear(p.x, p.z, r) || list.some((t) => Math.hypot(t.x - p.x, t.z - p.z) < 3)) continue;
+      if (Math.hypot(p.x, p.z) > VALLEY || !clear(p.x, p.z, r) || list.some((t) => Math.hypot(t.x - p.x, t.z - p.z) < 3)) continue;
       list.push({ ...p, r: r * size, s: size }); made++;
     }
   };
   const around = (c: Point, r: number) => () => { const a = range(s, 0, Math.PI * 2), d = Math.sqrt(nextRandom(s)) * r; return { x: c.x + Math.sin(a) * d, z: c.z + Math.cos(a) * d }; };
   scatter(trees, 60, around(places.forest, 27), 0.6);
-  scatter(trees, 150, around({ x: 0, z: 0 }, RADIUS), 0.6);
+  scatter(trees, 150, around({ x: 0, z: 0 }, VALLEY), 0.6);
   scatter(rocks, 24, around(places.quarry, 16), 1.1);
-  scatter(rocks, 30, around({ x: 0, z: 0 }, RADIUS), 0.8);
+  scatter(rocks, 30, around({ x: 0, z: 0 }, VALLEY), 0.8);
 
   // Materials have their own dice, so adding more never moves a tree.
   const n = { rng: hashSeed(seed + ':nodes') }, nodes: GameMap['nodes'] = [];
-  const lay = (kind: Node['kind'], count: number, c: Point, inner: number, outer: number) => {
+  const lay = (kind: NodeKind, count: number, c: Point, inner: number, outer: number) => {
     for (let tries = 0, made = 0; made < count && tries < count * 20; tries++) {
       const a = range(n, 0, Math.PI * 2), d = inner + Math.sqrt(nextRandom(n)) * (outer - inner), x = c.x + Math.sin(a) * d, z = c.z + Math.cos(a) * d;
-      const l = along({ river } as GameMap, x, z);
-      if (Math.hypot(x, z) > RADIUS - 3 || (l > river.lo - 2 && l < river.hi + 2)) continue;
+      if (Math.hypot(x, z) > VALLEY - 3 || inStrip(x, z)) continue;
       if (buildings.some((b) => Math.abs(x - b.x) < b.w / 2 + 1.2 && Math.abs(z - b.z) < b.d / 2 + 1.2)) continue;
       if ([...trees, ...rocks].some((t) => Math.hypot(t.x - x, t.z - z) < t.r + 1) || nodes.some((o) => Math.hypot(o.x - x, o.z - z) < 3)) continue;
       nodes.push({ kind, x, z }); made++;
@@ -120,7 +150,87 @@ export function makeMap(seed: string): GameMap {
   lay('iron', 12, places.quarry, 2, 14);
   lay('shard', 12, places.ruins, 3, 14);
 
-  m = { places, buildings, trees, rocks, river, fields, nodes };
+  const peaks: Prop[] = [], stations: Station[] = [], camps: Camp[] = [], chests: GameMap['chests'] = [];
+  // Chests in the valley: at the far side of each landmark.
+  [ca, fo, qu, ru].forEach((a, i) => chests.push({ ...at(a + (i % 2 ? 0.34 : -0.34), 76), tier: i + 1 > 3 ? 3 : i + 1 }));
+
+  /* ───────── the lands outside ───────── */
+
+  const bearing = { forest: fo, farm: fa, quarry: qu, camp: ca, ruins: ru };
+  const o = { rng: hashSeed(seed + ':lands') };
+  for (const land of LANDS) {
+    const angle = bearing[land.beyond];
+    const station: Station = { land, angle, at: at(angle, 128), lair: at(angle, 212) };
+    stations.push(station);
+    const c = station.at;
+    // A few huts around the waystone, open toward the road.
+    for (const [side, out, w] of [[-1, -3, 4.4], [1, -3, 4.4], [1, 7, 3.6]] as const) {
+      const p = at(angle + (side * 9) / 128, 128 + out);
+      add(p, w, w - 0.4, 2.6, 'hut', land.leaf[0], land.id);
+    }
+    const spot = (lo: number, hi: number, spread: number): Point => at(angle + range(o, -spread, spread), range(o, lo, hi));
+    const roomy = (p: Point, room: number) => Math.hypot(p.x - c.x, p.z - c.z) > WARD + room && Math.hypot(p.x - station.lair.x, p.z - station.lair.z) > 16 + room;
+    // Camps, spread over the land so there is always a band ahead of you.
+    const rings = [152, 152, 172, 172, 190, 190, 112];
+    rings.forEach((r, i) => {
+      const side = i === 6 ? (nextRandom(o) < 0.5 ? -1 : 1) : i % 2 ? 1 : -1;
+      const p = at(angle + side * range(o, 0.16, 0.44) * (i === 6 ? 1.1 : 1), r + range(o, -7, 7));
+      const first = land.mobs[i % 2], brute = land.mobs[2];
+      const kinds: MobKind[] = [first, first, land.mobs[(i + 1) % 2]];
+      if (i >= 2) kinds.push(land.mobs[i % 2]);
+      if (brute && i >= 3 && i <= 5) kinds.push(brute);
+      camps.push({ id: camps.length, land: land.id, x: p.x, z: p.z, kinds });
+    });
+    // Chests near the deeper camps.
+    for (const side of [-1, 1]) chests.push({ ...at(angle + side * range(o, 0.36, 0.5), range(o, 160, 205)), tier: land.id + 4 });
+    // Things that grow and lie about.
+    const grow = (list: Prop[], count: number, r: number) => {
+      for (let tries = 0, made = 0; made < count && tries < count * 8; tries++) {
+        const p = spot(100, RADIUS - 6, Math.PI / 5), size = range(o, 0.8, 1.45);
+        const d = Math.hypot(p.x, p.z), a = Math.atan2(p.x, p.z);
+        // The road to the lair stays open, and so do camps and the waystation.
+        if (Math.abs(gap(a, angle)) * d < 5 || !roomy(p, 2) || camps.some((k) => Math.hypot(k.x - p.x, k.z - p.z) < 8) || chests.some((k) => Math.hypot(k.x - p.x, k.z - p.z) < 3)) continue;
+        if (list.some((t) => Math.hypot(t.x - p.x, t.z - p.z) < 3.2)) continue;
+        list.push({ x: p.x, z: p.z, r: r * size, s: size, land: land.id }); made++;
+      }
+    };
+    grow(trees, land.tree === 'thorn' ? 190 : land.tree === 'dead' || land.tree === 'charred' ? 90 : 130, 0.6);
+    grow(rocks, 34, 0.9);
+    // Materials.
+    land.nodes.forEach((kind, i) => {
+      for (let tries = 0, made = 0; made < (i === 0 ? 22 : 8) && tries < 400; tries++) {
+        const p = spot(108, 225, Math.PI / 5 - 0.08);
+        if (!roomy(p, -2) || [...trees, ...rocks].some((t) => Math.abs(t.x - p.x) < 2 && Math.abs(t.z - p.z) < 2) || nodes.some((q) => Math.abs(q.x - p.x) < 3 && Math.abs(q.z - p.z) < 3)) continue;
+        nodes.push({ kind, x: p.x, z: p.z }); made++;
+      }
+    });
+  }
+  // Mountain ranges between neighbouring lands, with a pass through each.
+  const sorted = [...stations].sort((a, b) => gap(a.angle, turn) - gap(b.angle, turn));
+  for (const st of sorted) {
+    const edge = st.angle + Math.PI / 5;
+    for (let r = 108; r < RADIUS; r += 6.5) {
+      if (r > 146 && r < 176) continue;
+      const p = at(edge + range(o, -0.012, 0.012), r), size = range(o, 0.9, 1.35) * (r > 200 ? 1.2 : 1);
+      peaks.push({ x: p.x, z: p.z, r: 4.2 * size, s: size });
+    }
+  }
+  for (let i = 0; i < 150; i++) {
+    const p = at((i / 150) * Math.PI * 2, RADIUS + 6 + range(o, 0, 8)), size = range(o, 1.4, 2.4);
+    peaks.push({ x: p.x, z: p.z, r: 4 * size, s: size });
+  }
+
+  // Looking up what is solid nearby must be quick, with this much of it.
+  const CELL = 8, grid = new Map<number, Prop[]>(), key = (i: number, j: number) => i * 1000 + j;
+  for (const list of [trees, rocks, peaks]) for (const t of list) {
+    const reach = t.r + 1.5;
+    for (let i = Math.floor((t.x - reach) / CELL); i <= Math.floor((t.x + reach) / CELL); i++) for (let j = Math.floor((t.z - reach) / CELL); j <= Math.floor((t.z + reach) / CELL); j++) {
+      const k = key(i, j); const cell = grid.get(k); if (cell) cell.push(t); else grid.set(k, [t]);
+    }
+  }
+  const none: Prop[] = [];
+
+  m = { places, buildings, trees, rocks, peaks, river, fields, nodes, stations, camps, chests, near: (x, z) => grid.get(key(Math.floor(x / CELL), Math.floor(z / CELL))) ?? none };
   cache.set(seed, m);
   if (cache.size > 24) cache.delete(cache.keys().next().value!);
   return m;
@@ -147,13 +257,13 @@ export const freshName = (s: { rng: number }, taken: Set<string>, g?: 'f' | 'm')
 };
 
 export function makeActor(id: string, name: string, kind: Actor['kind'], side: Actor['side'], at: Point, hp: number): Actor {
-  return { id, name, kind, side, ai: false, x: at.x, z: at.z, facing: 0, hp, max: hp, dead: false, deadT: 0, state: 'idle', t: 0, hurtT: 0, tx: at.x, tz: at.z, home: { ...at }, post: { ...at }, rel: {}, memory: [], virtue: 0, say: '', sayT: 0 };
+  return { id, name, kind, side, ai: false, x: at.x, z: at.z, facing: 0, hp, max: hp, dead: false, deadT: 0, state: 'idle', t: 0, hurtT: 0, tx: at.x, tz: at.z, home: { x: at.x, z: at.z }, post: { x: at.x, z: at.z }, rel: {}, memory: [], virtue: 0, say: '', sayT: 0 };
 }
 
 export const POSTS: Record<Job, Place> = { farmer: 'farm', woodcutter: 'forest', guard: 'hearth', trader: 'hall', healer: 'healer', smith: 'smithy' };
 
 export function makeVillager(s: { rng: number }, m: GameMap, id: string, name: string, job: Job, ai: boolean, lot: number, story?: number): Actor {
-  const houses = m.buildings.filter((b) => b.kind !== 'tent' && b.kind !== 'ruin' && b.kind !== 'barn');
+  const houses = m.buildings.filter((b) => b.kind !== 'tent' && b.kind !== 'ruin' && b.kind !== 'barn' && b.kind !== 'hut');
   const b = houses[lot % houses.length], l = Math.hypot(b.x, b.z) || 1;
   const home = { x: b.x - (b.x / l) * 4 + range(s, -1, 1), z: b.z - (b.z / l) * 4 + range(s, -1, 1) };
   const a = makeActor(id, name, 'villager', 'village', home, job === 'guard' ? 90 : 55);
@@ -170,4 +280,21 @@ export function makeVillager(s: { rng: number }, m: GameMap, id: string, name: s
   if (a.persona.traits.includes('greedy') || a.persona.traits.includes('sly')) a.virtue -= 25;
   if (a.persona.traits.includes('generous') || a.persona.traits.includes('loyal')) a.virtue += 20;
   return a;
+}
+
+/** The people at the waystations. The same three stories in each land, with names from the seed. */
+export function makeStationFolk(seed: string, taken: Set<string>): Actor[] {
+  const m = makeMap(seed), s = { rng: hashSeed(seed + ':stations') }, out: Actor[] = [];
+  TALES.forEach((t, story) => {
+    if (t.land === undefined) return;
+    const st = m.stations[t.land], name = freshName(s, taken, t.g); taken.add(name);
+    const k = out.filter((a) => a.land === t.land).length;
+    const bearing = st.angle + [-0.042, 0.042, 0.012][k % 3], r = [123.5, 123.5, 133][k % 3];
+    const spot = { x: Math.sin(bearing) * r, z: Math.cos(bearing) * r };
+    const a = makeActor(`folk${story}`, name, 'villager', 'village', spot, 200);
+    a.job = t.job; a.story = story; a.land = t.land;
+    a.persona = { traits: [...t.traits], backstory: t.backstory, want: t.want, fear: t.fear };
+    out.push(a);
+  });
+  return out;
 }
