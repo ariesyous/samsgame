@@ -333,6 +333,18 @@ function helmet(head: Geo, item: Item | null, shirt: number) {
   if (shine && t >= 1) head.box(0, 0.45, 0.27, 0.1, 0.1, 0.05, shine, { glow: true, ink: 0, rz: 0.78 });
 }
 
+type Three = [number, number, number];
+/**
+ * Where a weapon sits on the arm that holds it, how it is turned, and how far that arm comes away
+ * from the body. `side` is 1 for the right hand. Carried, it stands leaning out and forward, edge
+ * away from the face, so that even a great hammer misses the head and shoulder plate.
+ */
+export function grip(side: 1 | -1, carried: boolean, stride: number): { at: Three; turn: Three; splay: number } {
+  if (!carried) return { at: [0, -0.56, 0.06], turn: [0, 0, 0], splay: 0 };
+  const out = side * Math.tan(0.5), forward = Math.tan(0.55 + side * stride * 0.2);
+  return { at: [side * 0.08, -0.56, 0.13], turn: [-Math.atan2(1, Math.hypot(out, forward)), Math.atan2(out, forward), side * Math.PI], splay: side * 0.15 };
+}
+
 export function heroLook(p: Player): Looks {
   const { weapon, helm, armour, charm } = p.gear;
   const tag = (i: Item | null) => (i ? `${i.type ?? ''}${i.tier}${i.rarity}${i.plus}${i.unique ?? ''}` : '-');

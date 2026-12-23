@@ -16,7 +16,7 @@ import { markOf } from '../sim/world';
 import { Cam } from './camera';
 import { Geo } from './geo';
 import { flat, HAZE, makeMaterials, type Materials, type Mood, MOODS, setMood, setResolution } from './materials';
-import { heroLook, type Looks, lookOf, Models, type Rig } from './models';
+import { grip, heroLook, type Looks, lookOf, Models, type Rig } from './models';
 import { Props } from './props';
 import { buildValley, type Valley } from './valley';
 
@@ -174,10 +174,14 @@ export class View {
       else if (f.swing > 0) { const s = 1 - f.swing / 0.3; parts.armR.rotation.x = -1.35; parts.armR.rotation.y = 1.5 - s * 3; }
       else if (o.held) { parts.armL.rotation.x = 0.6; parts.armR.rotation.x = 0.6; body.position.y = -0.3; }
     }
-    // Carried upright by the shoulder where you can see it, and brought level to strike.
-    const rest = f.swing > 0 || o.held || o.dead !== undefined || o.down ? 0 : -1;
-    if (parts.weapon) { parts.weapon.rotation.x = rest * (1.2 + stride * 0.2); parts.weapon.rotation.z = rest * 0.3; }
-    if (parts.weaponL) { parts.weaponL.rotation.x = rest * (1.2 - stride * 0.2); parts.weaponL.rotation.z = rest * -0.3; }
+    // Carried upright where you can see it, and brought level to strike.
+    const carried = !(f.swing > 0 || o.held || o.dead !== undefined || o.down);
+    if (parts.armL) parts.armL.rotation.z = parts.armR.rotation.z = 0;
+    for (const [part, arm, side] of [[parts.weapon, parts.armR, 1], [parts.weaponL, parts.armL, -1]] as const) {
+      if (!part) continue;
+      const { at, turn, splay } = grip(side, carried, stride);
+      part.position.set(...at); part.rotation.set(...turn); arm.rotation.z = splay;
+    }
     f.shadow.position.set(f.x, 0.03, f.z);
     if (o.windup && !f.mark) { f.mark = this.alertSrc.createInstance('a'); }
     if (f.mark) { if (!o.windup) { f.mark.dispose(); f.mark = null; } else f.mark.position.set(f.x, 3.1 * root.scaling.y, f.z); }
