@@ -4,12 +4,13 @@
  */
 import { freshName, makeActor, makeMap, makeVillager } from './gen';
 import { nextRandom, pick, range } from './rng';
+import { gainXp, isBoss } from './rpg';
 import {
-  type Actor, byId, clamp, day, type EvKind, type Job, living, type Plan, type Player, type Point, QUEST_KINDS, type Quest, type QuestIdea, type Verb, VERBS, type World,
+  type Actor, byId, clamp, day, type Ev, type EvKind, type Job, type Kind, living, type Plan, type Player, type Point, QUEST_KINDS, type Quest, type QuestIdea, type Side, type Verb, VERBS, type World,
 } from './types';
 
 export const playerKey = (p: { name: string }) => 'p:' + p.name;
-export const emit = (w: World, k: EvKind, at: Point, more: { text?: string; slot?: number; id?: string } = {}) => { w.events.push({ k, x: at.x, z: at.z, ...more }); };
+export const emit = (w: World, k: EvKind, at: Point, more: Partial<Omit<Ev, 'k' | 'x' | 'z'>> = {}) => { w.events.push({ k, x: at.x, z: at.z, ...more }); };
 export function note(w: World, text: string, tone: 'good' | 'bad' | 'info' = 'info') {
   w.chronicle.push({ day: day(w) + 1, text, tone });
   if (w.chronicle.length > 300) w.chronicle.splice(0, w.chronicle.length - 300);
@@ -28,7 +29,10 @@ export function kill(w: World, a: Actor, killer: string) {
   if (a.dead) return;
   a.dead = true; a.deadT = 0; a.hp = 0; a.state = 'idle'; a.raid = false; a.say = '';
   emit(w, 'die', a, { id: a.id });
-  if (a.kind === 'wolf') return;
+  if (a.side !== 'village' && !a.persona) {
+    if (isBoss(a.kind)) { note(w, `${nameOf(w, killer)} brought down ${a.name}.`, 'good'); shift(w, 'safety', 12); shift(w, 'morale', 10); }
+    return;
+  }
   const byPlayer = killer.startsWith('p:');
   if (a.side === 'village') {
     note(w, `${a.name} the ${a.job} was killed by ${nameOf(w, killer)}.`, 'bad');
@@ -37,8 +41,7 @@ export function kill(w: World, a: Actor, killer: string) {
       if (byPlayer) feel(o, killer, -35);
       if ((o.rel[a.id] ?? 0) > 25) { remember(o, `${a.name}, my friend, was killed by ${nameOf(w, killer)}.`); if (killer) feel(o, killer, -30); }
     }
-  } else if (a.kind === 'chief') { note(w, `${nameOf(w, killer)} brought down ${a.name}, chief of the bandits.`, 'good'); shift(w, 'safety', 12); shift(w, 'morale', 10); }
-  else if (a.persona) note(w, `${a.name}, who once lived in Emberwick, died a bandit.`, 'info');
+  } else note(w, `${a.name}, who once lived in Emberwick, died a bandit.`, 'info');
   w.rev++;
 }
 
@@ -137,19 +140,26 @@ export function perform(w: World, a: Actor, plan: Plan) {
 
 /* ───────────── creatures and newcomers ───────────── */
 
-export function spawnWolf(w: World) {
-  const c = makeMap(w.seed).places.forest;
-  const a = makeActor('w' + w.nextId++, 'Wolf', 'wolf', 'wild', { x: c.x + range(w, -12, 12), z: c.z + range(w, -12, 12) }, 30);
+/** Every sort of body in the valley: how it moves, how hard it hits and how much it takes. */
+export const FOES: Record<Kind, { speed: number; reach: number; damage: number; windup: number; sight: number; hp: number; side: Side; name: string }> = {
+  villager: { speed: 4, reach: 1.9, damage: 11, windup: 0.4, sight: 13, hp: 55, side: 'village', name: 'Villager' },
+  wolf: { speed: 5.4, reach: 1.7, damage: 9, windup: 0.45, sight: 11, hp: 30, side: 'wild', name: 'Wolf' },
+  dire: { speed: 5.8, reach: 2.1, damage: 19, windup: 0.45, sight: 12, hp: 95, side: 'wild', name: 'Black wolf' },
+  bandit: { speed: 4.3, reach: 1.9, damage: 13, windup: 0.5, sight: 10, hp: 50, side: 'bandit', name: 'Bandit' },
+  archer: { speed: 3.8, reach: 12, damage: 15, windup: 0.6, sight: 14, hp: 40, side: 'bandit', name: 'Archer' },
+  hollow: { speed: 3.4, reach: 2.1, damage: 27, windup: 0.7, sight: 12, hp: 140, side: 'wild', name: 'Hollow' },
+  greyjaw: { speed: 5, reach: 2.8, damage: 20, windup: 0.6, sight: 18, hp: 800, side: 'wild', name: 'Old Greyjaw' },
+  chief: { speed: 3.9, reach: 3, damage: 32, windup: 0.7, sight: 18, hp: 2400, side: 'bandit', name: 'Chief' },
+  king: { speed: 3.3, reach: 3.4, damage: 40, windup: 0.8, sight: 20, hp: 4600, side: 'wild', name: 'The Hollow King' },
+};
+
+export function spawn(w: World, kind: Kind, at: Point, jitter = 0): Actor {
+  const f = FOES[kind], pos = { x: at.x + range(w, -jitter, jitter), z: at.z + range(w, -jitter, jitter) };
+  const a = makeActor(kind[0] + w.nextId++, f.name, kind, f.side, pos, f.hp);
   w.actors.push(a); w.rev++;
   return a;
 }
-export function spawnBandit(w: World, chief = false) {
-  const c = makeMap(w.seed).places.camp;
-  const name = chief ? freshName(w, new Set(w.actors.map((a) => a.name))) : 'Bandit';
-  const a = makeActor((chief ? 'c' : 'b') + w.nextId++, name, chief ? 'chief' : 'bandit', 'bandit', { x: c.x + range(w, -6, 6), z: c.z + range(w, -6, 6) }, chief ? 130 : 45);
-  w.actors.push(a); w.rev++;
-  return a;
-}
+export const spawnWolf = (w: World) => spawn(w, 'wolf', makeMap(w.seed).places.forest, 12);
 
 function newcomer(w: World) {
   const folk = living(w);
@@ -173,7 +183,7 @@ export function validIdea(w: World, i: QuestIdea): boolean {
   const giver = byId(w, i.giver), target = byId(w, i.target);
   if (!giver || giver.dead || giver.side !== 'village' || giver.state === 'held') return false;
   if (i.kind === 'rescue') return !!target && target !== giver && !target.dead && target.side === 'village' && target.state !== 'held';
-  if (i.kind === 'bounty') return !!target && !target.dead && target.side === 'bandit' && !target.raid;
+  if (i.kind === 'bounty') return !!target && !target.dead && target.side === 'bandit' && !!target.persona && !target.raid;
   return true;
 }
 
@@ -181,7 +191,7 @@ export function scriptedIdea(w: World): QuestIdea | null {
   const folk = living(w).filter((a) => a.state !== 'held');
   if (folk.length < 2) return null;
   const giver = pick(w, folk), other = pick(w, folk.filter((a) => a !== giver));
-  const enemies = w.actors.filter((a) => !a.dead && a.side === 'bandit' && !a.raid && (a.kind === 'chief' || a.persona));
+  const enemies = w.actors.filter((a) => !a.dead && a.side === 'bandit' && !a.raid && a.persona);
   const ideas: QuestIdea[] = [
     { kind: 'hunt', giver: giver.id, target: '', title: 'Wolves at the treeline', brief: `${giver.name} has heard howling close by. Thin out the pack in the forest.` },
     { kind: 'retrieve', giver: giver.id, target: '', title: `${giver.name}'s keepsake`, brief: `${giver.name} left something precious out in the wilds and dares not go back for it.` },
@@ -196,7 +206,7 @@ export function addQuest(w: World, i: QuestIdea, ai: boolean): Quest {
   const m = makeMap(w.seed), target = byId(w, i.target);
   let spot: Point = m.places.forest, need = 1, reward = 30;
   if (i.kind === 'hunt') {
-    need = 3; reward = 25;
+    need = 4; reward = 25;
     for (let n = w.actors.filter((a) => a.kind === 'wolf' && !a.dead).length; n < 4; n++) spawnWolf(w);
   } else if (i.kind === 'rescue' && target) {
     reward = 40; spot = { x: m.places.camp.x + range(w, -2, 2), z: m.places.camp.z + range(w, -2, 2) };
@@ -225,7 +235,7 @@ export function completeQuest(w: World, q: Quest, by?: Player) {
   const giver = byId(w, q.giver), target = byId(w, q.target);
   // Pay is for those who did the work, not for what the guards manage on their own.
   const earned = !!by || q.have > 0;
-  if (earned) for (const p of w.players) p.coin += q.reward;
+  if (earned) for (const p of w.players) { p.coin += q.reward; gainXp(w, p, 30); }
   const who = by?.name ?? (earned ? w.players[0]?.name : undefined) ?? 'The guards';
   if (earned && giver && !giver.dead) { for (const p of w.players) feel(giver, playerKey(p), 25); remember(giver, `${who} did what I asked: ${q.title}.`); say(giver, 'Thank you. Truly.', 10); }
   if (q.kind === 'hunt') shift(w, 'safety', 10);
@@ -259,13 +269,19 @@ export function failQuest(w: World, q: Quest) {
 
 export function nightfall(w: World) {
   emit(w, 'night', { x: 0, z: 0 });
-  const bandits = w.actors.filter((a) => !a.dead && a.side === 'bandit' && a.kind !== 'chief');
-  if (day(w) < 1 || bandits.length < 2 || nextRandom(w) > 0.12 + (100 - w.village.safety) / 220) return;
-  const n = Math.min(bandits.length, 2 + (nextRandom(w) < 0.4 ? 1 : 0));
-  for (let i = 0; i < n; i++) bandits[i].raid = true;
+  if (w.wave || day(w) < 1 || openQuests(w).some((q) => q.kind === 'defend') || nextRandom(w) > 0.14 + (100 - w.village.safety) / 220) return;
+  const m = makeMap(w.seed), n = Math.min(w.chapter, 3) + 1 + (nextRandom(w) < 0.35 ? 1 : 0);
+  let raiders: Actor[];
+  if (w.chapter >= 3) {
+    // Once the door is open it is the dead who come in the night.
+    const r = m.places.ruins, l = Math.hypot(r.x, r.z);
+    raiders = Array.from({ length: n - 1 }, () => spawn(w, 'hollow', { x: (r.x / l) * 38, z: (r.z / l) * 38 }, 4));
+  } else raiders = w.actors.filter((a) => !a.dead && a.kind === 'bandit').slice(0, n);
+  if (raiders.length < 2) return;
+  for (const a of raiders) a.raid = true;
   w.raidDay = day(w);
-  const farm = makeMap(w.seed).places.farm, giver = living(w).find((a) => a.job === 'farmer') ?? living(w)[0];
-  const q: Quest = { id: w.nextId++, kind: 'defend', title: 'Raid on the farms', brief: 'Bandits are coming for the harvest. Stop them before dawn.', giver: giver?.id ?? '', target: '', spot: { ...farm }, need: n, have: 0, reward: 30, due: day(w) + 1, state: 'open', ai: false };
+  const farm = m.places.farm, giver = living(w).find((a) => a.job === 'farmer') ?? living(w)[0];
+  const q: Quest = { id: w.nextId++, kind: 'defend', title: 'Raid on the farms', brief: 'Raiders are coming for the harvest. Stop them before dawn.', giver: giver?.id ?? '', target: '', spot: { ...farm }, need: raiders.length, have: 0, reward: 30, due: day(w) + 1, state: 'open', ai: false };
   w.quests.push(q);
   emit(w, 'raid', farm, { text: 'Raiders are coming for the farms!' });
   w.rev++;
@@ -273,31 +289,37 @@ export function nightfall(w: World) {
 
 /** Whatever is left of last night's raid gets settled: the guards fight who they can, and the rest run off with loot. */
 function settleRaid(w: World) {
+  if (w.wave) return;
   const raiders = w.actors.filter((a) => a.raid && !a.dead);
   const q = w.quests.find((x) => x.kind === 'defend' && x.state === 'open');
   const guards = living(w).filter((a) => a.job === 'guard' && a.state !== 'held');
-  for (const g of guards) if (raiders.length && nextRandom(w) < 0.45) kill(w, raiders.pop()!, g.id);
+  const has = (id: string) => w.built.includes(id);
+  const odds = 0.45 + (has('tower') ? 0.2 : 0) + (has('brazier') ? 0.2 : 0) + (has('yard') ? 0.1 : 0);
+  for (const g of guards) if (raiders.length && nextRandom(w) < odds) kill(w, raiders.pop()!, g.id);
   if (!raiders.length) { if (q) completeQuest(w, q); return; }
-  shift(w, 'food', -5 * raiders.length); shift(w, 'safety', -4 * raiders.length); shift(w, 'morale', -3 * raiders.length);
+  const soften = has('palisade') ? 0.5 : 1;
+  shift(w, 'food', -5 * raiders.length * soften); shift(w, 'safety', -4 * raiders.length * soften); shift(w, 'morale', -3 * raiders.length * soften);
   note(w, `Raiders got away with food from the farms.`, 'bad');
   const m = makeMap(w.seed);
   const standing = m.buildings.map((b, i) => [b, i] as const).filter(([b, i]) => (b.kind === 'house' || b.kind === 'barn') && !w.burnt.includes(i));
-  if (standing.length && nextRandom(w) < 0.22) { const [b, i] = pick(w, standing); w.burnt.push(i); shift(w, 'morale', -5); note(w, `The raiders burned ${b.kind === 'barn' ? 'the barn' : 'a house'} to the ground.`, 'bad'); }
-  if (guards.length && nextRandom(w) < 0.18) { const g = pick(w, guards); note(w, `${g.name} fell holding the farms.`, 'bad'); kill(w, g, raiders[0].id); }
-  for (const r of raiders) { r.raid = false; r.x = r.tx = m.places.camp.x + range(w, -5, 5); r.z = r.tz = m.places.camp.z + range(w, -5, 5); }
+  if (!has('palisade') && standing.length && nextRandom(w) < 0.2) { const [b, i] = pick(w, standing); w.burnt.push(i); shift(w, 'morale', -5); note(w, `The raiders burned ${b.kind === 'barn' ? 'the barn' : 'a house'} to the ground.`, 'bad'); }
+  if (guards.length && nextRandom(w) < 0.14) { const g = pick(w, guards); note(w, `${g.name} fell holding the farms.`, 'bad'); kill(w, g, raiders[0].id); }
+  // The dead crumble at first light. The living slink home.
+  for (const r of raiders) { r.raid = false; if (r.kind === 'hollow') w.actors.splice(w.actors.indexOf(r), 1); else { r.x = r.tx = m.places.camp.x + range(w, -5, 5); r.z = r.tz = m.places.camp.z + range(w, -5, 5); } }
   if (q) failQuest(w, q);
 }
 
 function economy(w: World) {
   const folk = living(w), n = (j: Job) => folk.filter((a) => a.job === j && a.state !== 'held').length;
   const bandits = w.actors.filter((a) => !a.dead && a.side === 'bandit').length;
-  shift(w, 'food', n('farmer') * 6 + (n('trader') && w.village.safety > 35 ? 6 : 0) - folk.length * 2);
+  shift(w, 'food', n('farmer') * 6 + (n('trader') && w.village.safety > 35 ? 6 : 0) + (w.built.includes('granary') ? 4 : 0) - folk.length * 2);
   shift(w, 'safety', n('guard') * 3 + n('smith') + n('woodcutter') * 0.5 - bandits * 1.4 - 4);
   const { food, safety } = w.village;
   shift(w, 'morale', (food > 45 ? 2 : food < 20 ? -8 : -1) + (safety > 50 ? 2 : safety < 25 ? -6 : -1) + (n('healer') ? 1 : 0) - 1);
 }
 
 export function newDay(w: World) {
+  const today = day(w);
   settleRaid(w);
   for (const q of openQuests(w)) if (w.time >= q.due) failQuest(w, q);
   for (const a of living(w)) {
@@ -309,19 +331,17 @@ export function newDay(w: World) {
   w.plans = {};
   economy(w);
 
-  const today = day(w);
   if (w.village.morale > 50 && living(w).length < 12 && today % 3 === 0) newcomer(w);
-  const bandits = w.actors.filter((a) => !a.dead && a.side === 'bandit');
-  if (bandits.length < 5 && today % 2 === 0) spawnBandit(w);
-  if (!bandits.some((a) => a.kind === 'chief') && today % 7 === 0) note(w, `The bandits have a new chief: ${spawnBandit(w, true).name}.`, 'bad');
-  if (w.actors.filter((a) => a.kind === 'wolf' && !a.dead).length < 3) spawnWolf(w);
+  // The camp draws new blood whether or not anyone is watching.
+  if (today % 2 === 0 && w.actors.filter((a) => !a.dead && a.kind === 'bandit').length < 5) spawn(w, 'bandit', makeMap(w.seed).places.camp, 6);
   // The long dead stay dead. Beasts and nameless bandits are cleared away.
-  w.actors = w.actors.filter((a) => !a.dead || !!a.persona || a.kind === 'chief');
+  w.actors = w.actors.filter((a) => !a.dead || !!a.persona);
 
   let open = openQuests(w).filter((q) => q.kind !== 'defend').length;
-  for (const idea of w.ideas) if (open < 2 && validIdea(w, idea)) { addQuest(w, idea, true); open++; }
+  // One passing mission at a time, so it never drowns out the story.
+  for (const idea of w.ideas) if (open < 1 && validIdea(w, idea)) { addQuest(w, idea, true); open++; }
   w.ideas = [];
-  while (open < 2) { const idea = scriptedIdea(w); if (!idea) break; addQuest(w, idea, false); open++; }
+  while (open < 1) { const idea = scriptedIdea(w); if (!idea) break; addQuest(w, idea, false); open++; }
 
   emit(w, 'dawn', { x: 0, z: 0 }, { text: `Day ${today + 1}` });
   w.rev++;

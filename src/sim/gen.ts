@@ -3,9 +3,10 @@
  * Changing anything here changes what old codes mean, so bump VERSION when you do.
  */
 import { nextRandom, pick, range } from './rng';
-import { type Actor, type Job, type Persona, type Point, RADIUS } from './types';
+import { TALES } from './stories';
+import { type Actor, type Job, type Node, type Persona, type Point, RADIUS } from './types';
 
-export const VERSION = 'EMB1';
+export const VERSION = 'EMB2';
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
 export const newSeed = () => `${VERSION}-${[...crypto.getRandomValues(new Uint8Array(5))].map((n) => LETTERS[n % LETTERS.length]).join('')}`;
@@ -31,6 +32,8 @@ export interface GameMap {
   /** The river is the strip where the distance along (dx,dz) is between lo and hi, except at the bridge. */
   river: { dx: number; dz: number; lo: number; hi: number; near: Point; far: Point; bridge: Point; half: number };
   fields: { x: number; z: number; w: number; d: number }[];
+  /** Where things that can be struck for materials lie. */
+  nodes: { kind: Node['kind']; x: number; z: number }[];
 }
 
 export const along = (m: GameMap, x: number, z: number) => x * m.river.dx + z * m.river.dz;
@@ -98,13 +101,34 @@ export function makeMap(seed: string): GameMap {
   scatter(rocks, 24, around(places.quarry, 16), 1.1);
   scatter(rocks, 30, around({ x: 0, z: 0 }, RADIUS), 0.8);
 
-  m = { places, buildings, trees, rocks, river, fields };
+  // Materials have their own dice, so adding more never moves a tree.
+  const n = { rng: hashSeed(seed + ':nodes') }, nodes: GameMap['nodes'] = [];
+  const lay = (kind: Node['kind'], count: number, c: Point, inner: number, outer: number) => {
+    for (let tries = 0, made = 0; made < count && tries < count * 20; tries++) {
+      const a = range(n, 0, Math.PI * 2), d = inner + Math.sqrt(nextRandom(n)) * (outer - inner), x = c.x + Math.sin(a) * d, z = c.z + Math.cos(a) * d;
+      const l = along({ river } as GameMap, x, z);
+      if (Math.hypot(x, z) > RADIUS - 3 || (l > river.lo - 2 && l < river.hi + 2)) continue;
+      if (buildings.some((b) => Math.abs(x - b.x) < b.w / 2 + 1.2 && Math.abs(z - b.z) < b.d / 2 + 1.2)) continue;
+      if ([...trees, ...rocks].some((t) => Math.hypot(t.x - x, t.z - z) < t.r + 1) || nodes.some((o) => Math.hypot(o.x - x, o.z - z) < 3)) continue;
+      nodes.push({ kind, x, z }); made++;
+    }
+  };
+  const hearth = places.hearth;
+  lay('wood', 7, hearth, 26, 36); lay('wood', 16, places.forest, 3, 24);
+  lay('stone', 5, hearth, 28, 42); lay('stone', 12, places.quarry, 2, 15);
+  lay('herb', 7, places.farm, 14, 22); lay('herb', 16, hearth, 28, 70);
+  lay('iron', 12, places.quarry, 2, 14);
+  lay('shard', 12, places.ruins, 3, 14);
+
+  m = { places, buildings, trees, rocks, river, fields, nodes };
   cache.set(seed, m);
   if (cache.size > 24) cache.delete(cache.keys().next().value!);
   return m;
 }
 
-const FIRST = ['Ada', 'Bram', 'Cora', 'Dunn', 'Elsa', 'Fenn', 'Greta', 'Hollis', 'Ivo', 'Juna', 'Kell', 'Lio', 'Mara', 'Nils', 'Orla', 'Pim', 'Quin', 'Rhea', 'Sten', 'Tova', 'Ulric', 'Vesna', 'Wim', 'Yara', 'Zeb', 'Anwen', 'Bodo', 'Cass', 'Dara', 'Edda', 'Garrit', 'Isolde', 'Jory', 'Maud', 'Osric', 'Sunniva', 'Tamsin', 'Wren'];
+const SHE = ['Ada', 'Cora', 'Elsa', 'Greta', 'Juna', 'Mara', 'Orla', 'Rhea', 'Tova', 'Vesna', 'Yara', 'Anwen', 'Dara', 'Edda', 'Isolde', 'Maud', 'Sunniva', 'Tamsin', 'Wren'];
+const HE = ['Bram', 'Dunn', 'Fenn', 'Hollis', 'Ivo', 'Kell', 'Lio', 'Nils', 'Pim', 'Quin', 'Sten', 'Ulric', 'Wim', 'Zeb', 'Bodo', 'Cass', 'Garrit', 'Jory', 'Osric'];
+const FIRST = [...SHE, ...HE];
 const TRAITS = ['brave', 'timid', 'generous', 'greedy', 'cheerful', 'bitter', 'curious', 'proud', 'loyal', 'sly', 'devout', 'hot-headed', 'patient', 'lonely'];
 const ORIGIN = ['was born under the old mill wheel', 'walked here from the drowned coast', 'served as a scout in the border war', 'was raised by a travelling tinker', 'fled an arranged marriage in the city', 'grew up in the bandit camp and left it', 'kept bees for a lord who lost everything', 'came with a caravan that never left'];
 const EVENT = ['lost a brother in the ruins', 'once saved the whole harvest and was never thanked', 'owes money to someone across the river', 'found something in the quarry and reburied it', 'was blamed for a fire they did not start', 'promised a dying friend to look after this village', 'broke an oath and has not forgiven themselves', 'saw a light moving in the ruins at midwinter'];
@@ -117,8 +141,8 @@ export function persona(s: { rng: number }): Persona {
   return { traits: [a, b], backstory: `${origin[0].toUpperCase()}${origin.slice(1)}. Later, ${pick(s, EVENT)}.`, want: pick(s, WANT), fear: pick(s, FEAR) };
 }
 
-export const freshName = (s: { rng: number }, taken: Set<string>) => {
-  const free = FIRST.filter((n) => !taken.has(n));
+export const freshName = (s: { rng: number }, taken: Set<string>, g?: 'f' | 'm') => {
+  const free = (g === 'f' ? SHE : g === 'm' ? HE : FIRST).filter((n) => !taken.has(n));
   return free.length ? pick(s, free) : `${pick(s, FIRST)} the Younger`;
 };
 
@@ -128,12 +152,15 @@ export function makeActor(id: string, name: string, kind: Actor['kind'], side: A
 
 export const POSTS: Record<Job, Place> = { farmer: 'farm', woodcutter: 'forest', guard: 'hearth', trader: 'hall', healer: 'healer', smith: 'smithy' };
 
-export function makeVillager(s: { rng: number }, m: GameMap, id: string, name: string, job: Job, ai: boolean, lot: number): Actor {
+export function makeVillager(s: { rng: number }, m: GameMap, id: string, name: string, job: Job, ai: boolean, lot: number, story?: number): Actor {
   const houses = m.buildings.filter((b) => b.kind !== 'tent' && b.kind !== 'ruin' && b.kind !== 'barn');
   const b = houses[lot % houses.length], l = Math.hypot(b.x, b.z) || 1;
   const home = { x: b.x - (b.x / l) * 4 + range(s, -1, 1), z: b.z - (b.z / l) * 4 + range(s, -1, 1) };
   const a = makeActor(id, name, 'villager', 'village', home, job === 'guard' ? 90 : 55);
-  a.job = job; a.ai = ai; a.persona = persona(s);
+  a.job = job; a.ai = ai;
+  const tale = story === undefined ? undefined : TALES[story];
+  if (tale) { a.story = story; a.persona = { traits: [...tale.traits], backstory: tale.backstory, want: tale.want, fear: tale.fear }; }
+  else a.persona = persona(s);
   const post = m.places[POSTS[job]];
   // Guards each watch a different road.
   const g = job === 'guard' ? [m.places.farm, m.river.near, m.places.hearth][lot % 3] : post;

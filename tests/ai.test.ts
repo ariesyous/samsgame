@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { keepQuest, readPack } from '../src/ai/library';
 import { direct, planDay, talk } from '../src/ai/mind';
 import { newDay, openQuests } from '../src/sim/life';
-import { applyIdeas, applyPlans, applyTalk, choose, clean } from '../src/sim/orders';
+import { applyIdeas, applyPlans, applyTalk, clean, command } from '../src/sim/orders';
 import { living } from '../src/sim/types';
 import { addPlayer, createWorld } from '../src/sim/world';
 
-const fresh = () => { const w = createWorld('EMB1-7KQ4M'); const p = addPlayer(w, 0, 'Ash'); const ai = living(w).filter((a) => a.ai); return { w, p, ai }; };
+const fresh = () => { const w = createWorld('EMB2-7KQ4M'); const p = addPlayer(w, 0, 'Ash'); const ai = living(w).filter((a) => a.ai); return { w, p, ai }; };
 
 describe('the gate on model output', () => {
   it('ignores nonsense', () => {
@@ -27,6 +27,7 @@ describe('the gate on model output', () => {
   it('turns a proposed mission into a real one at dawn', () => {
     const { w, ai } = fresh();
     for (const q of openQuests(w)) q.state = 'done';
+
     const other = living(w).find((a) => a.id !== ai[0].id)!;
     expect(applyIdeas(w, [{ kind: 'rescue', giver: ai[0].id, target: other.id, title: 'Cut them loose', brief: 'Now.' }, { kind: 'bounty', giver: ai[0].id, target: ai[1].id, title: 'Murder a friend', brief: 'No.' }])).toBe(1);
     newDay(w);
@@ -42,13 +43,12 @@ describe('the gate on model output', () => {
     expect(p.coin).toBe(20);
     expect(clean('a\n\u0000<script>', 40)).toBe('a script');
   });
-  it('only sells to those who can pay, and only draws steel on purpose', () => {
+  it('only draws steel on purpose, and only up close', () => {
     const { w, p } = fresh();
     const smith = living(w).find((a) => a.job === 'smith')!;
-    p.x = smith.x; p.z = smith.z;
-    choose(w, p, smith.id, 'blade'); expect(p.blade).toBe(0);
-    p.coin = 30; choose(w, p, smith.id, 'blade'); expect(p.blade).toBe(1); expect(p.coin).toBe(0);
-    choose(w, p, smith.id, 'provoke'); expect(smith.provoked).toBe(true);
+    p.x = smith.x + 30; p.z = smith.z;
+    command(w, p, { c: 'provoke', id: smith.id }); expect(smith.provoked).toBeFalsy();
+    p.x = smith.x; command(w, p, { c: 'provoke', id: smith.id }); expect(smith.provoked).toBe(true);
   });
 });
 

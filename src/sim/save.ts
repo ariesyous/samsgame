@@ -7,8 +7,9 @@ export const serialize = (w: World) => JSON.stringify({ ...w, events: [] });
 export function parse(text: string): World | null {
   try {
     const w = JSON.parse(text) as World;
-    const ok = w && w.v === 1 && typeof w.seed === 'string' && /^EMB1-[A-Z0-9]{5}$/.test(w.seed) && Number.isFinite(w.time) && Number.isFinite(w.rng) && Array.isArray(w.actors) && w.actors.every((a) => a && typeof a.id === 'string' && Number.isFinite(a.x) && Number.isFinite(a.z) && a.rel && Array.isArray(a.memory)) &&
-      Array.isArray(w.players) && Array.isArray(w.quests) && Array.isArray(w.chronicle) && !!w.village && Array.isArray(w.burnt);
+    const ok = w && w.v === 2 && typeof w.seed === 'string' && /^EMB2-[A-Z0-9]{5}$/.test(w.seed) && Number.isFinite(w.time) && Number.isFinite(w.rng) && Array.isArray(w.actors) && w.actors.every((a) => a && typeof a.id === 'string' && Number.isFinite(a.x) && Number.isFinite(a.z) && a.rel && Array.isArray(a.memory)) &&
+      Array.isArray(w.players) && w.players.every((p) => p && p.mats && Array.isArray(p.perks)) && Array.isArray(w.quests) && Array.isArray(w.chronicle) && !!w.village && Array.isArray(w.burnt) &&
+      Number.isFinite(w.chapter) && Number.isFinite(w.step) && Array.isArray(w.nodes) && Array.isArray(w.zones) && Array.isArray(w.built) && !!w.stories;
     if (!ok) return null;
     w.events = []; w.plans ??= {}; w.ideas ??= []; w.absent ??= [];
     return w;
@@ -30,4 +31,5 @@ async function run<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBReq
   });
 }
 export const storeWorld = (w: World) => run('readwrite', (s) => s.put(serialize(w), 'slot')).then(() => true, () => false);
-export const loadWorld = () => run<string | undefined>('readonly', (s) => s.get('slot') as IDBRequest<string | undefined>).then((t) => (t ? parse(t) : null), () => null);
+/** The saved world, nothing, or 'old' for one this version can no longer read. */
+export const loadWorld = () => run<string | undefined>('readonly', (s) => s.get('slot') as IDBRequest<string | undefined>).then((t): World | 'old' | null => (t ? parse(t) ?? 'old' : null), () => null);

@@ -2,8 +2,12 @@
  * The one gate for anything that does not come from the simulation itself: what a model suggests and what a player
  * picks in a conversation. Nothing here trusts its input, so bad or hostile text can do no more than be ignored.
  */
+import { makeMap } from './gen';
 import { emit, feel, nameOf, note, openQuests, playerKey, remember, validIdea, validPlan } from './life';
-import { byId, clamp, dist, type Player, QUEST_KINDS, type QuestKind, type Verb, type World } from './types';
+import { acceptQuest, brew, build, craft, handIn, taleOf, takePerk } from './rpg';
+import { NEWCOMER_LINES } from './stories';
+import { byId, clamp, dist, type Player, type Point, QUEST_KINDS, type QuestKind, type Verb, type World } from './types';
+import { ringBell } from './world';
 
 /** Plain single-line text, trimmed to size. */
 export function clean(v: unknown, max: number): string {
@@ -63,51 +67,64 @@ export function applyTalk(w: World, p: Player, id: string, said: string, raw: un
   return out;
 }
 
-export type Choice = 'greet' | 'blade' | 'vigour' | 'provoke';
-export const CHOICES: Choice[] = ['greet', 'blade', 'vigour', 'provoke'];
-export const bladeCost = (p: Player) => 30 * (p.blade + 1);
-export const vigourCost = (p: Player) => 30 * (p.vigour + 1);
-export const MAX_UPGRADE = 4;
+/** Everything a player can do from a panel. A friend's game sends these too, so none of it is taken on trust. */
+export const COMMANDS = ['greet', 'provoke', 'accept', 'hand', 'craft', 'brew', 'build', 'perk', 'bell'] as const;
+export interface Command { c: (typeof COMMANDS)[number]; id: string }
 
-/** Something a player picks from a conversation. */
-export function choose(w: World, p: Player, id: string, choice: Choice) {
+export function command(w: World, p: Player, raw: unknown) {
+  if (!raw || typeof raw !== 'object' || p.downT > 0) return;
+  const { c, id } = raw as Record<string, unknown>;
+  if (typeof c !== 'string' || typeof id !== 'string') return;
+  if (c === 'perk') return takePerk(w, p, id);
+  const m = makeMap(w.seed);
+  const close = (at: Point, r = 6.5) => dist(p, at) < r;
+  const by = (job: string) => w.actors.some((a) => a.job === job && !a.dead && a.side === 'village' && close(a));
+  if (c === 'craft') { if ((id === 'weapon' || id === 'armour') && (close(m.places.smithy) || by('smith'))) craft(w, p, id); return; }
+  if (c === 'brew') { if (close({ x: 0, z: 0 }) || by('healer')) brew(w, p); return; }
+  if (c === 'build') { if (close({ x: 0, z: 0 })) build(w, p, id); return; }
+  if (c === 'bell') { if (close({ x: 0, z: 0 })) ringBell(w); return; }
   const a = byId(w, id);
-  if (!a || a.dead || a.side !== 'village' || p.downT > 0 || dist(a, p) > 6) return;
-  if (choice === 'greet') {
-    const mark = `Spoke with ${p.name} on day ${Math.floor(w.time) + 1}.`;
+  if (!a || a.dead || a.side !== 'village' || a.state === 'held' || !close(a)) return;
+  if (c === 'greet') {
+    const mark = `Spoke with ${p.name}.`;
     if (!a.memory.includes(mark)) { remember(a, mark); feel(a, playerKey(p), 3); w.rev++; }
-  } else if (choice === 'blade' && a.job === 'smith' && p.blade < MAX_UPGRADE && p.coin >= bladeCost(p)) {
-    p.coin -= bladeCost(p); p.blade++; feel(a, playerKey(p), 4); emit(w, 'coin', p, { slot: p.slot, text: 'Your blade is keener.' }); w.rev++;
-  } else if (choice === 'vigour' && a.job === 'healer' && p.vigour < MAX_UPGRADE && p.coin >= vigourCost(p)) {
-    p.coin -= vigourCost(p); p.vigour++; p.max += 20; p.hp = p.max; feel(a, playerKey(p), 4); emit(w, 'coin', p, { slot: p.slot, text: 'You feel hardier.' }); w.rev++;
-  } else if (choice === 'provoke') {
+  } else if (c === 'accept') acceptQuest(w, p, a);
+  else if (c === 'hand') handIn(w, p, a);
+  else if (c === 'provoke') {
     // Drawing steel on a neighbour. Deliberate, so swords never hit friends by accident.
     a.provoked = true; feel(a, playerKey(p), -60);
     note(w, `${p.name} drew steel on ${nameOf(w, a.id)}.`, 'bad');
+    emit(w, 'toast', p, { slot: p.slot, text: `You drew steel on ${a.name}.` });
   }
 }
 
-/** What a villager says when no model is speaking for them. */
-export function smalltalk(w: World, p: Player, id: string, extra: string[] = []): string {
+const hashId = (id: string) => [...id].reduce((h, c) => h * 31 + c.charCodeAt(0), 7) >>> 0;
+
+/**
+ * What a villager says when no model is speaking for them. `turn` counts how many times you have asked,
+ * so they work through what is on their mind instead of repeating themselves.
+ */
+export function smalltalk(w: World, p: Player, id: string, turn = 0, extra: string[] = []): string {
   const a = byId(w, id);
   if (!a) return '';
   const warmth = a.rel[playerKey(p)] ?? 0;
-  const lines: string[] = [];
-  if (warmth < -25) lines.push('I have nothing to say to you.', 'Keep walking.');
-  else {
-    const q = openQuests(w).find((x) => x.giver === a.id);
-    if (q) lines.push(`Please, ${q.brief.charAt(0).toLowerCase()}${q.brief.slice(1)}`);
-    const { food, safety, morale } = w.village;
-    if (food < 30) lines.push('The store is nearly bare. I am trying not to think about winter.');
-    if (safety < 35) lines.push('I bar my door at night now. Those bandits get bolder.');
-    if (morale < 35) lines.push('People are talking about leaving. Some mean it.');
-    if (morale > 70) lines.push('There is a good feeling about the place lately.');
-    const last = a.memory[a.memory.length - 1];
-    if (last && !last.startsWith('Spoke with')) lines.push(`Something on my mind: ${last}`);
-    if (a.persona) lines.push(`You want to know what I want? ${a.persona.want[0].toUpperCase()}${a.persona.want.slice(1)}.`, `If I am honest, what keeps me up is ${a.persona.fear}.`);
-    if (warmth > 40) lines.push(`Good to see you, ${p.name}. Sit with me a while.`);
-    lines.push(...extra);
-    if (!lines.length) lines.push('Fair weather for the work.');
-  }
-  return lines[Math.floor(Math.random() * lines.length)];
+  if (warmth < -25) return ['I have nothing to say to you.', 'Keep walking.', 'You have some nerve.'][turn % 3];
+  const tale = taleOf(a), lines: string[] = [];
+  if (tale) lines.push(tale.hello);
+  else lines.push(NEWCOMER_LINES[hashId(a.id) % NEWCOMER_LINES.length]);
+  const q = openQuests(w).find((x) => x.giver === a.id);
+  if (q) lines.push(`Please, ${q.brief.charAt(0).toLowerCase()}${q.brief.slice(1)}`);
+  if (tale) lines.push(tale.news[clamp(w.chapter, 1, 4) - 1]);
+  const { food, safety, morale } = w.village;
+  if (food < 30) lines.push('The store is nearly bare. I am trying not to think about winter.');
+  if (safety < 35) lines.push('I bar my door at night now. Those raiders get bolder.');
+  if (morale < 35) lines.push('People are talking about leaving. Some mean it.');
+  if (warmth > 40) lines.push(`Good to see you, ${p.name}. Sit with me a while.`);
+  if (tale) lines.push(...tale.chat);
+  else lines.push(...[1, 2, 3].map((k) => NEWCOMER_LINES[(hashId(a.id) + k) % NEWCOMER_LINES.length]));
+  lines.push(...extra);
+  const last = [...a.memory].reverse().find((t) => !t.startsWith('Spoke with'));
+  if (last) lines.push(`Something on my mind: ${last}`);
+  if (morale > 70) lines.push('There is a good feeling about the place lately.');
+  return lines[turn % lines.length];
 }

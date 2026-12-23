@@ -8,11 +8,13 @@ import '@babylonjs/core/Meshes/instancedMesh';
 import { Scene } from '@babylonjs/core/scene';
 import { makeMap } from '../sim/gen';
 import { openQuests } from '../sim/life';
+import { nodeOpen, stepSpot } from '../sim/rpg';
 import { byId, type Ev, hour, type Point, type World } from '../sim/types';
 import { Cam } from './camera';
 import { Geo } from './geo';
 import { flat, HAZE, makeMaterials, type Materials, type Mood, MOODS, setMood, setResolution } from './materials';
-import { heroLook, lookOf, Models, type Rig } from './models';
+import { heroLook, type Looks, lookOf, Models, type Rig } from './models';
+import { Props } from './props';
 import { buildValley, type Valley } from './valley';
 
 interface Figure { rig: Rig; shadow: AbstractMesh; mark: AbstractMesh | null; phase: number; key: string; x: number; z: number; facing: number; seen: number; swing: number }
@@ -33,8 +35,10 @@ export class View {
   private scene: Scene; private camera: FreeCamera; private mats: Materials; private models: Models;
   private valley: Valley | null = null; private seed = '';
   private figures = new Map<string, Figure>(); private frame = 0; private time = 0;
-  private shadowSrc: Mesh; private markSrc: Mesh; private alertSrc: Mesh; private graveSrc: Mesh; private sparkSrc: Mesh; private sky: Mesh;
+  private props: Props;
+  private shadowSrc: Mesh; private markSrc: Mesh; private alertSrc: Mesh; private graveSrc: Mesh; private sparkSrc: Mesh; private sideSrc: Mesh; private sky: Mesh;
   private marks: AbstractMesh[] = []; private graves = new Map<string, AbstractMesh>(); private sparks: Spark[] = []; private packs = new Map<number, Mesh>(); private item: Mesh;
+  private lost: AbstractMesh[] = []; private main: AbstractMesh;
   private aspect = 1;
   me = 0;
   /** Seed of the backdrop behind the title screen. */
@@ -56,6 +60,9 @@ export class View {
     this.alertSrc = make(new Geo(0.05).box(0, 0.22, 0, 0.14, 0.4, 0.14, 0xff4a3a, { glow: true }).box(0, -0.12, 0, 0.14, 0.14, 0.14, 0xff4a3a, { glow: true }), 'alert');
     this.graveSrc = make(new Geo(0.05).box(0, 0.45, 0, 0.62, 0.9, 0.18, 0x9a9da6, { taper: 0.82 }).box(0, 0.06, 0.45, 0.75, 0.12, 0.8, 0x7a5a3a).box(0, 0.58, 0.1, 0.3, 0.07, 0.04, 0x5a5d68).box(0, 0.55, 0.1, 0.07, 0.3, 0.04, 0x5a5d68), 'grave');
     this.sparkSrc = make(new Geo(0).box(0, 0, 0, 0.14, 0.14, 0.14, 0xfff0b8, { glow: true }), 'spark');
+    this.sideSrc = make(new Geo(0.04).box(0, 0.18, 0, 0.32, 0.32, 0.32, 0x4fe0ff, { taper: 0.05, glow: true }).box(0, -0.18, 0, 0.32, 0.32, 0.32, 0x4fe0ff, { rz: Math.PI, taper: 0.05, glow: true }), 'side');
+    this.main = this.markSrc.createInstance('main'); this.main.scaling.setAll(1.5);
+    this.props = new Props(s, this.mats, high);
     this.item = make(new Geo(0.04).box(0, 0.3, 0, 0.45, 0.3, 0.35, 0x8a5a36).box(0, 0.5, 0, 0.5, 0.14, 0.4, 0xf6bf26, { glow: true }), 'item');
     const fit = () => {
       // Draw a small picture and let the browser blow it up with hard pixels. Cheap, and it is the look.
@@ -72,6 +79,7 @@ export class View {
     this.seed = w.seed;
     this.valley?.dispose();
     this.valley = buildValley(this.scene, this.mats, makeMap(w.seed), this.high);
+    this.props.load(makeMap(w.seed));
     this.reset();
   }
   reset() {
@@ -80,12 +88,15 @@ export class View {
     for (const g of this.graves.values()) g.dispose(); this.graves.clear();
     for (const g of this.packs.values()) g.dispose(); this.packs.clear();
     for (const s of this.sparks) s.mesh.dispose(); this.sparks = [];
+    for (const m of this.lost) m.dispose(); this.lost = [];
+    this.props.reset();
   }
 
   events(list: Ev[]) {
     for (const e of list) {
       if (e.k === 'swing') { const f = this.figures.get('p' + e.slot); if (f) f.swing = 0.3; }
-      const n = e.k === 'hit' || e.k === 'hurt' ? 5 : e.k === 'die' ? 10 : e.k === 'coin' || e.k === 'revive' || e.k === 'done' ? 8 : 0;
+      if (e.k === 'gather') this.props.shake(e.x, e.z);
+      const n = e.k === 'hit' || e.k === 'hurt' || e.k === 'gather' || e.k === 'arrow' ? 5 : e.k === 'die' ? 10 : e.k === 'slam' || e.k === 'level' ? 18 : e.k === 'coin' || e.k === 'revive' || e.k === 'done' || e.k === 'drink' || e.k === 'craft' ? 8 : 0;
       for (let i = 0; i < (this.high ? n : n >> 1); i++) {
         const mesh = this.sparkSrc.createInstance('s');
         mesh.position.set(e.x, 1.1, e.z);
@@ -94,11 +105,12 @@ export class View {
     }
   }
 
-  private figure(key: string, look: ReturnType<typeof lookOf>, p: Point & { facing: number }): Figure {
+  private figure(key: string, look: Looks, p: Point & { facing: number }): Figure {
     let f = this.figures.get(key);
     if (f && f.key !== look.key) { f.rig.dispose(); f.shadow.dispose(); f.mark?.dispose(); f = undefined; }
     if (!f) {
       const shadow = this.shadowSrc.createInstance('sh');
+      shadow.scaling.setAll(look.size ?? 1);
       f = { rig: this.models.make(look), shadow, mark: null, phase: Math.random() * 6, key: look.key, x: p.x, z: p.z, facing: p.facing, seen: 0, swing: 0 };
       this.figures.set(key, f);
     }
@@ -131,17 +143,22 @@ export class View {
     }
     f.shadow.position.set(f.x, 0.03, f.z);
     if (o.windup && !f.mark) { f.mark = this.alertSrc.createInstance('a'); }
-    if (f.mark) { if (!o.windup) { f.mark.dispose(); f.mark = null; } else f.mark.position.set(f.x, 3.1, f.z); }
+    if (f.mark) { if (!o.windup) { f.mark.dispose(); f.mark = null; } else f.mark.position.set(f.x, 3.1 * root.scaling.y, f.z); }
   }
 
-  /** Where the gold arrows point: what each open mission wants next. */
+  /** Small blue markers over whatever your other tasks want next. The big gold one is the story. */
   private goals(w: World): Point[] {
     const out: Point[] = [];
     for (const q of openQuests(w)) {
-      if (q.kind === 'retrieve') { const me = w.players.find((p) => p.slot === this.me); const g = byId(w, q.giver); if (me?.item === q.id && g) out.push(g); else out.push(q.spot); }
+      if (q.kind === 'retrieve') { const g = byId(w, q.giver); if (q.carrier === this.me && g) out.push(g); else out.push(q.spot); }
       else if (q.kind === 'defend') { for (const a of w.actors) if (a.raid && !a.dead) out.push(a); }
       else if (q.kind === 'hunt') out.push(makeMap(w.seed).places.forest);
       else { const t = byId(w, q.target); if (t && !t.dead) out.push(t); }
+    }
+    for (const [id, st] of Object.entries(w.stories)) {
+      if (st.stage % 2 === 0) continue;
+      if (st.at && st.carrier === undefined) out.push(st.at);
+      else if (st.carrier === this.me) { const a = byId(w, id); if (a) out.push(a); }
     }
     return out;
   }
@@ -168,10 +185,17 @@ export class View {
     for (const [id, f] of this.figures) if (f.seen !== this.frame) { f.rig.dispose(); f.shadow.dispose(); f.mark?.dispose(); this.figures.delete(id); }
 
     const goals = this.goals(w);
-    while (this.marks.length < goals.length) { const m = this.markSrc.createInstance('m'); this.marks.push(m); }
-    this.marks.forEach((m, i) => { const g = goals[i]; m.setEnabled(!!g); if (g) { m.position.set(g.x, 3.9 + Math.sin(this.time * 3 + i) * 0.22, g.z); m.rotation.y = this.time * 2; } });
-    const lost = openQuests(w).find((q) => q.kind === 'retrieve' && !w.players.some((p) => p.item === q.id));
-    this.item.isVisible = !!lost; if (lost) { this.item.position.set(lost.spot.x, 0, lost.spot.z); this.item.rotation.y = this.time; }
+    while (this.marks.length < goals.length) { const m = this.sideSrc.createInstance('m'); this.marks.push(m); }
+    this.marks.forEach((m, i) => { const g = goals[i]; m.setEnabled(!!g); if (g) { m.position.set(g.x, 3.7 + Math.sin(this.time * 3 + i) * 0.2, g.z); m.rotation.y = this.time * 2; } });
+    const spot = me ? stepSpot(w, me) : null;
+    this.main.setEnabled(!!spot);
+    if (spot) { this.main.position.set(spot.x, 4.6 + Math.sin(this.time * 2.5) * 0.3, spot.z); this.main.rotation.y = this.time * 1.5; }
+    // Things waiting to be picked up, for a passing mission or for a villager.
+    const lost: Point[] = openQuests(w).filter((q) => q.kind === 'retrieve' && q.carrier === undefined).map((q) => q.spot);
+    for (const st of Object.values(w.stories)) if (st.at && st.carrier === undefined) lost.push(st.at);
+    while (this.lost.length < lost.length) this.lost.push(this.item.createInstance('lost'));
+    this.lost.forEach((m, i) => { const g = lost[i]; m.setEnabled(!!g); if (g) { m.position.set(g.x, 0, g.z); m.rotation.y = this.time; } });
+    this.props.update(w, me ?? null, spot, nodeOpen, this.time, dt);
     for (const p of w.players) {
       let m = this.packs.get(p.slot);
       if (p.pack && !m) { m = this.item.clone('pack' + p.slot); m.isVisible = true; this.packs.set(p.slot, m); }

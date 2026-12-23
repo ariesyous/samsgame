@@ -3,8 +3,8 @@ import { Btn, type Input as Frame } from '../sim/types';
 export type Device = 'keys' | 'touch' | 'pad';
 
 // Never use Ctrl, Alt or Cmd: with another key they close the tab, and a page cannot stop that.
-const KEYS: Record<string, number> = { Space: Btn.Dodge, ShiftLeft: Btn.Dodge, ShiftRight: Btn.Dodge, KeyE: Btn.Use, KeyF: Btn.Use, KeyJ: Btn.Attack, KeyK: Btn.Dodge };
-const PAD: Record<number, number> = { 0: Btn.Use, 1: Btn.Dodge, 2: Btn.Attack, 5: Btn.Dodge, 7: Btn.Attack };
+const KEYS: Record<string, number> = { Space: Btn.Dodge, ShiftLeft: Btn.Dodge, ShiftRight: Btn.Dodge, KeyE: Btn.Use, KeyF: Btn.Use, KeyJ: Btn.Attack, KeyK: Btn.Dodge, KeyQ: Btn.Potion, KeyR: Btn.Potion };
+const PAD: Record<number, number> = { 0: Btn.Use, 1: Btn.Dodge, 2: Btn.Attack, 3: Btn.Potion, 5: Btn.Dodge, 7: Btn.Attack };
 
 /** Reads keyboard, mouse, touch and gamepad, and turns whichever is in use into one frame. */
 export class Input {
@@ -14,6 +14,7 @@ export class Input {
   onJournal: () => void = () => {};
   /** Fired when Use is pressed, so talking can open a panel. */
   onUse: () => void = () => {};
+  onNumber: (n: number) => void = () => {};
   playing = false;
   private down = new Set<string>(); private held = 0; private latch = 0;
   private turn = { x: 0, y: 0 }; private stick = { x: 0, y: 0 };
@@ -24,6 +25,7 @@ export class Input {
       if (e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement) return;
       if (e.code === 'Escape' || e.code === 'KeyP') { if (!e.repeat) this.onMenu(); return; }
       if (!this.playing) return;
+      if (/^Digit[1-3]$/.test(e.code)) { this.onNumber(Number(e.code.slice(5)) - 1); return; }
       if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) this.onJournal(); return; }
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
       if (e.repeat) return;

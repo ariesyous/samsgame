@@ -3,7 +3,7 @@
  * A guest moves their own hero straight away and lets the host's answer pull it gently into line.
  */
 import { makeMap } from '../sim/gen';
-import { choose, CHOICES, type Choice, clean } from '../sim/orders';
+import { clean, command, type Command } from '../sim/orders';
 import { type Ev, type Input, MAX_PLAYERS, NO_INPUT, TICK, type Player, type World } from '../sim/types';
 import { addPlayer, removePlayer, step, steer } from '../sim/world';
 
@@ -11,7 +11,7 @@ export interface Pipe { send(text: string): void }
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.max(-1, Math.min(1, v)) * 1000) / 1000 : 0);
 /** The only way input from outside gets in. */
-export const tidy = (i: Partial<Input> | undefined): Input => ({ mx: num(i?.mx), mz: num(i?.mz), buttons: Number.isInteger(i?.buttons) ? (i!.buttons as number) & 7 : 0 });
+export const tidy = (i: Partial<Input> | undefined): Input => ({ mx: num(i?.mx), mz: num(i?.mz), buttons: Number.isInteger(i?.buttons) ? (i!.buttons as number) & 15 : 0 });
 const read = (text: string): Record<string, unknown> | null => { try { const m = JSON.parse(text); return m && typeof m === 'object' ? m : null; } catch { return null; } };
 
 interface Guesting { pipe: Pipe; slot: number; input: Input; latch: number; talked: number }
@@ -42,7 +42,7 @@ export class Host {
     else if (m.k === 'in') { g.input = tidy(m.i as Input); g.latch |= g.input.buttons; }
     else {
       const p = w.players.find((q) => q.slot === g.slot)!;
-      if (m.k === 'choose' && CHOICES.includes(m.choice as Choice)) choose(w, p, String(m.id), m.choice as Choice);
+      if (m.k === 'cmd') command(w, p, m.cmd);
       else if (m.k === 'talk' && this.ticks - g.talked > 90) {
         g.talked = this.ticks;
         const to = String(m.id);
@@ -72,7 +72,7 @@ export class Host {
       if (w.rev !== this.sentRev && this.ticks % 30 === 0) { this.sentRev = w.rev; this.all({ k: 'world', world: w }); }
       const r = (v: number) => Math.round(v * 100) / 100;
       this.all({
-        k: 'snap', time: w.time, village: w.village, over: w.over, players: w.players, events: this.events,
+        k: 'snap', time: w.time, village: w.village, over: w.over, chapter: w.chapter, step: w.step, wave: w.wave, zones: w.zones, players: w.players, events: this.events,
         actors: w.actors.map((a) => [a.id, r(a.x), r(a.z), r(a.facing), a.hp, a.state, a.dead ? r(a.deadT) : -1, r(a.hurtT), a.say]),
       });
     }
@@ -104,6 +104,7 @@ export class Guest {
     else if (m.k === 'snap') {
       const w = this.world, mine = this.me;
       w.time = m.time as number; w.village = m.village as World['village']; w.over = !!m.over;
+      w.chapter = m.chapter as number; w.step = m.step as number; w.wave = m.wave as number; w.zones = m.zones as World['zones'];
       w.players = m.players as Player[];
       if (mine) this.adopt(mine);
       const here = new Set<string>();
@@ -129,7 +130,7 @@ export class Guest {
     // Send changes at once, and repeat now and then.
     if (now !== this.last || ++this.since > 6) { this.last = now; this.since = 0; this.say({ k: 'in', i: f }); }
   }
-  choose(id: string, choice: Choice) { this.say({ k: 'choose', id, choice }); }
+  command(c: Command['c'], id = '') { this.say({ k: 'cmd', cmd: { c, id } }); }
   talk(id: string, text: string) { this.say({ k: 'talk', id, text }); }
   drain() { const e = this.events; this.events = []; return e; }
 }

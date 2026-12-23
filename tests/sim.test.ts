@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { cleanSeed, isWater, makeMap } from '../src/sim/gen';
-import { newDay, openQuests } from '../src/sim/life';
+import { openQuests } from '../src/sim/life';
+import { CHAPTERS, favoursDone } from '../src/sim/rpg';
 import { parse, serialize } from '../src/sim/save';
 import { byId, Btn, DAY, living, NO_INPUT, TICK, type World } from '../src/sim/types';
-import { addPlayer, createWorld, step } from '../src/sim/world';
+import { addPlayer, advanceTime, createWorld, step } from '../src/sim/world';
 import { bot } from './bot';
 
 const SEEDS = Array.from({ length: 40 }, (_, i) => cleanSeed(`T${String(i).padStart(4, '0').replace(/[01]/g, 'A')}`));
-const run = (w: World, days: number) => { for (let i = 0; i < days && !w.over; i++) { w.time = Math.floor(w.time) + 1; newDay(w); w.events = []; } };
+/** Whole days pass, raids and all. */
+const run = (w: World, days: number) => { for (let i = 0; i < days && !w.over; i++) { advanceTime(w, 1); w.events = []; } };
 
 function sound(w: World) {
   const ids = w.actors.map((a) => a.id);
@@ -18,12 +20,12 @@ function sound(w: World) {
 
 describe('seeds', () => {
   it('reads codes however they are typed', () => {
-    expect(cleanSeed('emb1-7kq4m')).toBe('EMB1-7KQ4M');
-    expect(cleanSeed('7kq4m')).toBe('EMB1-7KQ4M');
+    expect(cleanSeed('emb2-7kq4m')).toBe('EMB2-7KQ4M');
+    expect(cleanSeed('7kq4m')).toBe('EMB2-7KQ4M');
     expect(cleanSeed('no')).toBe('');
   });
   it('gives the same start to the same code, and a different one to another', () => {
-    const a = createWorld('EMB1-7KQ4M'), b = createWorld('EMB1-7KQ4M'), c = createWorld('EMB1-7KQ4N');
+    const a = createWorld('EMB2-7KQ4M'), b = createWorld('EMB2-7KQ4M'), c = createWorld('EMB2-7KQ4N');
     expect(serialize(a)).toBe(serialize(b));
     expect(a.actors.map((x) => x.name)).not.toEqual(c.actors.map((x) => x.name));
   });
@@ -65,22 +67,20 @@ describe('the living village', () => {
 });
 
 describe('playing', () => {
-  it('lets a player fight and finish missions', () => {
-    let done = 0, coin = 0;
-    for (const seed of SEEDS.slice(0, 4)) {
-      const w = createWorld(seed); addPlayer(w, 0, 'Bot');
-      for (let n = 0; n < (DAY * 2) / TICK && !w.over; n++) { step(w, { 0: bot(w, n) }); done += w.events.filter((e) => e.k === 'done').length; }
-      coin += w.players[0].coin; sound(w);
+  it('can be played from the first morning to the last boss', () => {
+    for (const seed of ['EMB2-ABCDE', 'EMB2-PQRST']) {
+      const w = createWorld(seed); const p = addPlayer(w, 0, 'Bot');
+      for (let n = 0; n < (DAY * 12) / TICK && !w.over && w.chapter <= CHAPTERS.length; n++) { step(w, { 0: bot(w, n) }); w.events = []; }
+      expect({ seed, chapter: w.chapter, step: w.step }).toEqual({ seed, chapter: CHAPTERS.length + 1, step: 0 });
+      expect(p.weapon).toBe(3); expect(favoursDone(w)).toBeGreaterThanOrEqual(8); sound(w);
     }
-    console.log({ done, coin });
-    expect(done).toBeGreaterThan(3);
-  }, 60000);
+  }, 120000);
   it('brings a fallen player back with a penalty', () => {
     const w = createWorld(SEEDS[2]); const p = addPlayer(w, 0, 'Ash');
-    p.coin = 50; p.x = 20; p.z = 20; p.hp = 0; p.downT = 0.1;
+    p.coin = 50; p.mats.wood = 7; p.x = 20; p.z = 20; p.hp = 0; p.downT = 0.1;
     const t = w.time;
     for (let i = 0; i < 10; i++) step(w, { 0: NO_INPUT });
-    expect(p.hp).toBe(p.max); expect(p.coin).toBe(0); expect(p.pack?.coin).toBe(50); expect(w.time - t).toBeGreaterThanOrEqual(0.5);
+    expect(p.hp).toBe(p.max); expect(p.coin).toBe(0); expect(p.pack?.coin).toBe(50); expect(p.pack?.mats.wood).toBe(7); expect(p.mats.wood).toBe(0); expect(w.time - t).toBeGreaterThanOrEqual(0.5);
   });
   it('lets a friend revive one who is down', () => {
     const w = createWorld(SEEDS[3]); const a = addPlayer(w, 0, 'Ash'), b = addPlayer(w, 1, 'Bo');
@@ -91,10 +91,10 @@ describe('playing', () => {
   });
   it('saves and loads without loss, and refuses junk', () => {
     const w = createWorld(SEEDS[4]); addPlayer(w, 0, 'Ash');
-    for (let n = 0; n < 600; n++) step(w, { 0: bot(w, n) });
+    for (let n = 0; n < 1200; n++) step(w, { 0: bot(w, n) });
     const back = parse(serialize(w))!;
-    for (let n = 600; n < 900; n++) { step(w, { 0: bot(w, n) }); step(back, { 0: bot(back, n) }); }
+    for (let n = 1200; n < 1800; n++) { step(w, { 0: bot(w, n) }); step(back, { 0: bot(back, n) }); }
     expect(serialize(back)).toBe(serialize(w));
-    expect(parse('{"v":2}')).toBeNull(); expect(parse('nonsense')).toBeNull();
+    expect(parse('{"v":2}')).toBeNull(); expect(parse(serialize(w).replace('"v":2', '"v":1'))).toBeNull(); expect(parse('nonsense')).toBeNull();
   });
 });

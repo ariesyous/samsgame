@@ -4,7 +4,7 @@ import { addPlayer, createWorld } from '../src/sim/world';
 import { NO_INPUT } from '../src/sim/types';
 
 function pair(name = 'Bo', version = 'a', guestVersion = version) {
-  const w = createWorld('EMB1-7KQ4M'); addPlayer(w, 0, 'Ash');
+  const w = createWorld('EMB2-7KQ4M'); addPlayer(w, 0, 'Ash');
   const host = new Host(w, version);
   const toGuest: string[] = [], toHost: string[] = [];
   const guest = new Guest({ send: (t) => toHost.push(t) }, guestVersion, name);
@@ -29,6 +29,14 @@ describe('co-op', () => {
     expect(w.players).toHaveLength(1);
     expect(addPlayer(w, 1, 'Bo').coin).toBe(99);
   });
+  it('lets a friend act on their own things', () => {
+    const { w, guest, flush } = pair();
+    flush();
+    const bo = w.players[1];
+    bo.offer = ['edge', 'swift', 'vigour']; bo.pending = 1;
+    guest.command('perk', 'swift'); flush();
+    expect(bo.perks).toEqual(['swift']); expect(w.players[0].perks).toEqual([]);
+  });
   it('turns away another version', () => {
     const { w, guest, flush } = pair('Bo', 'a', 'b');
     let why = ''; guest.onRefused = (x) => { why = x; };
@@ -36,10 +44,10 @@ describe('co-op', () => {
     expect(why).toBe('old'); expect(w.players).toHaveLength(1);
   });
   it('trusts nothing a guest sends', () => {
-    expect(tidy({ mx: 99, mz: NaN, buttons: 255 })).toEqual({ mx: 1, mz: 0, buttons: 7 });
+    expect(tidy({ mx: 99, mz: NaN, buttons: 255 })).toEqual({ mx: 1, mz: 0, buttons: 15 });
     const { w, host, flush } = pair('<img src=x>');
     flush();
     expect(w.players[1].name).not.toMatch(/[<>]/);
-    host.hear(1, { send: () => {} }, 'junk'); host.hear(1, { send: () => {} }, '{"k":"choose","choice":"give me everything"}');
+    host.hear(1, { send: () => {} }, 'junk'); host.hear(1, { send: () => {} }, '{"k":"cmd","cmd":"give me everything"}');
   });
 });

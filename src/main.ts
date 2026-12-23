@@ -7,7 +7,8 @@ import { cleanCode, Room, type Trouble, Visit } from './net/peer';
 import { Guest, Host } from './net/coop';
 import { View } from './render/view';
 import { cleanSeed, newSeed } from './sim/gen';
-import { choose, smalltalk } from './sim/orders';
+import { command, smalltalk } from './sim/orders';
+import { CHAPTERS } from './sim/rpg';
 import { loadWorld, parse, serialize, storeWorld } from './sim/save';
 import { Btn, byId, type Ev, hour, TICK, type World } from './sim/types';
 import { addPlayer, createWorld, removePlayer, step, useTarget } from './sim/world';
@@ -46,6 +47,7 @@ const app: App = {
     dress(w);
     addPlayer(w, 0, name());
     enter(w);
+    hud.intro(w);
   },
   continueWorld() {
     if (!saved) return;
@@ -94,8 +96,14 @@ const app: App = {
     void room.open();
   },
   room: () => ({ code: roomCode, friends: host?.count ?? 0, guest: !!guest }),
-  choose(id, c) { if (guest) guest.choose(id, c); else if (world) { const p = me(); if (p) choose(world, p, id, c); } },
-  chat(id) { const p = me(); return world && p ? smalltalk(world, p, id, pack().lines.slice(-20)) : ''; },
+  command(c, id = '') {
+    if (guest) return guest.command(c, id);
+    const p = me(); if (!world || !p) return;
+    command(world, p, { c, id });
+    // Alone, a panel stops the clock, so say what happened now.
+    if (paused()) { report(world.events); world.events = []; }
+  },
+  chat(id, turn) { const p = me(); return world && p ? smalltalk(world, p, id, turn, pack().lines.slice(-20)) : ''; },
   canSay: (id) => !!world && !!byId(world, id)?.ai && (!!guest || signedIn()),
   say(id, text) {
     if (guest) return new Promise((done) => { replyToMe = done; guest!.talk(id, text); setTimeout(() => { if (replyToMe === done) { replyToMe = null; done(null); } }, 30000); });
@@ -128,7 +136,7 @@ async function keep() { if (world && !guest && playing) { saved = world; await s
 function enter(w: World) {
   sound.unlock(); world = w; view.me = guest ? guest.slot : 0;
   playing = true; bank = 0; saveT = 0; asked = -1;
-  view.reset(); hud.close(); hud.show(true); input.clear(); input.playing = true;
+  view.reset(); hud.reset(); hud.close(); hud.show(true); input.clear(); input.playing = true;
   const p = me(); if (p) view.cam.snap(p);
   if (input.device === 'touch') document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
   input.capture();
@@ -171,7 +179,13 @@ function report(list: Ev[]) {
   view.events(list); sound.events(list, p);
   for (const e of list) {
     const mine = e.slot === undefined || e.slot === p.slot;
-    if (e.k === 'quest') hud.toast(`New mission: ${e.text}`);
+    if (e.k === 'quest') { if (mine) hud.toast(e.slot === undefined ? `New mission: ${e.text}` : e.text!); }
+    else if (e.k === 'level') { if (mine) hud.banner(e.text!); }
+    else if (e.k === 'goal') { hud.banner(e.text!); if (!guest) void keep(); }
+    else if (e.k === 'chapter') { const c = CHAPTERS[world.chapter - 1]; hud.banner(e.text!, c?.intro, 9); if (!guest) void keep(); }
+    else if (e.k === 'boss') hud.toast(e.text!, 'bad');
+    else if (e.k === 'craft') { if (mine) hud.toast(e.text!, 'good'); }
+    else if (e.k === 'won') { void keep(); hud.won(world); }
     else if (e.k === 'done') hud.toast(e.text!, 'good');
     else if (e.k === 'fail') hud.toast(`Failed: ${e.text}`, 'bad');
     else if (e.k === 'raid') hud.toast(e.text!, 'bad');
@@ -199,7 +213,7 @@ function advance(dt: number) {
     const f = hud.open ? { mx: 0, mz: 0, buttons: 0 } : input.sample(view.cam.yaw);
     if (guest) { guest.tick(f); world = guest.world!; report(guest.drain()); if (world.over && !hud.open) hud.over(world); continue; }
     if (host) host.tick(f); else step(world, { 0: f });
-    report(world.events);
+    report(world.events); world.events = [];
     think(world);
   }
   if ((saveT += dt) > 20) { saveT = 0; void keep(); }
@@ -207,11 +221,15 @@ function advance(dt: number) {
 
 input.onMenu = () => { if (!playing) return; if (!hud.open) hud.menu(); else app.resume(); };
 input.onJournal = () => { if (!playing) return; if (hud.open === 'journal') app.resume(); else if (!hud.open) hud.journal(); };
+input.onNumber = (n) => hud.key(n);
 input.onUse = () => {
   const p = me();
   if (!playing || hud.open || !world || !p) return;
   const u = useTarget(world, p);
-  if (u?.kind === 'talk') { input.release(Btn.Use); hud.talk(u.id); }
+  if (u?.kind === 'talk' || u?.kind === 'forge' || u?.kind === 'hearth') {
+    input.release(Btn.Use);
+    if (u.kind === 'talk') hud.talk(u.id); else if (u.kind === 'forge') hud.forge(); else hud.hearth();
+  }
 };
 
 view.engine.runRenderLoop(() => {
@@ -241,8 +259,9 @@ window.addEventListener('pagehide', () => void keep());
 async function boot() {
   const wrong = await finishSignIn();
   await loadShipped();
-  saved = await loadWorld();
-  title(wrong ?? (signedIn() ? 'AI folk are on. Continue or start a world.' : ''));
+  const found = await loadWorld();
+  saved = found === 'old' ? null : found;
+  title(wrong ?? (found === 'old' ? 'Your earlier world came from the first version and cannot be continued. Start a new one.' : signedIn() ? 'AI folk are on. Continue or start a world.' : ''));
   const invited = /^#join=([A-Za-z0-9]{5})$/.exec(location.hash)?.[1];
   if (invited) { history.replaceState(null, '', location.pathname + location.search); hud.prefill(cleanCode(invited)); }
 }
