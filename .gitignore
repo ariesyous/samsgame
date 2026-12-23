@@ -1,5 +1,6 @@
 node_modules/
 dist/
 *.local
+.audio-raw/
 .claude/settings.local.json
 .claude/worktrees/

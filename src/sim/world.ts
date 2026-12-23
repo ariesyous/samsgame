@@ -734,7 +734,7 @@ function updateZones(w: World) {
   for (const z of w.zones) {
     z.t += TICK;
     if (z.t < z.dur || !z.damage) continue;
-    emit(w, z.kind === 'arrow' ? 'arrow' : 'slam', z, { n: z.r, fx: z.fx, fz: z.fz });
+    emit(w, z.kind === 'arrow' ? 'arrow' : 'slam', z, { id: z.kind, n: z.r, fx: z.fx, fz: z.fz });
     if (z.kind === 'bolt') {
       const p = w.players.find((q) => playerKey(q) === z.by);
       if (p) for (const a of w.actors) if (hostileToPlayer(a) && dist(a, z) < z.r + (isBoss(a.kind) ? 0.9 : 0)) blow(w, p, a, 2.3);

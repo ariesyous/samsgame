@@ -40,6 +40,7 @@ export interface App {
   exportSave(): void; exportPack(): void;
   setQuality(high: boolean): void;
   toggleSound(): boolean; muted(): boolean;
+  toggleMusic(): boolean; musicOff(): boolean;
   name(): string; setName(v: string): void;
 }
 
@@ -244,7 +245,7 @@ export class Hud {
       <button class="big" data-a="resume">Resume</button>
       <p>World seed <b class="code">${esc(w.seed)}</b> <button class="mini" data-a="copyseed">Copy</button></p>
       ${room.guest ? '<p>You are visiting a friend’s world.</p>' : room.code ? `<p>Room code <b class="code">${esc(room.code)}</b> · ${room.friends} friend${room.friends === 1 ? '' : 's'} here <button class="mini" data-a="copylink">Copy link</button></p>` : '<button data-a="invite">Play with friends</button>'}
-      <div class="row small"><button data-a="map">Map</button><button data-a="bag">Bag</button><button data-a="journal">Quests</button><button data-a="sound">Sound: ${this.app.muted() ? 'off' : 'on'}</button>${this.app.input.device === 'keys' ? `<button data-a="mouse">Mouse: ${this.app.input.lockMouse ? 'locked in' : 'free'}</button>` : ''}${room.guest ? '' : '<button data-a="ai">AI folk</button><button data-a="export">Export save</button>'}</div>
+      <div class="row small"><button data-a="map">Map</button><button data-a="bag">Bag</button><button data-a="journal">Quests</button><button data-a="sound">Sound: ${this.app.muted() ? 'off' : 'on'}</button><button data-a="music">Music: ${this.app.musicOff() ? 'off' : 'on'}</button>${this.app.input.device === 'keys' ? `<button data-a="mouse">Mouse: ${this.app.input.lockMouse ? 'locked in' : 'free'}</button>` : ''}${room.guest ? '' : '<button data-a="ai">AI folk</button><button data-a="export">Export save</button>'}</div>
       ${this.controls()}
       <button data-a="quit">Save and quit to title</button></div>`);
     this.on('[data-a=resume]', () => this.app.resume());
@@ -255,6 +256,7 @@ export class Hud {
     this.on('[data-a=bag]', () => this.bag());
     this.on('[data-a=mouse]', () => { this.app.input.setLock(!this.app.input.lockMouse); this.menu(); });
     this.on('[data-a=sound]', (el) => (el.textContent = `Sound: ${this.app.toggleSound() ? 'off' : 'on'}`));
+    this.on('[data-a=music]', (el) => (el.textContent = `Music: ${this.app.toggleMusic() ? 'off' : 'on'}`));
     this.on('[data-a=ai]', () => this.ai(() => this.menu()));
     this.on('[data-a=export]', () => this.app.exportSave());
     this.on('[data-a=copyseed]', (el) => { void navigator.clipboard?.writeText(w.seed); el.textContent = 'Copied'; });

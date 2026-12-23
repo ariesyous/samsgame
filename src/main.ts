@@ -117,6 +117,8 @@ const app: App = {
   setQuality(h) { localStorage.setItem('ew.quality', h ? 'high' : 'low'); void keep().then(() => location.reload()); },
   toggleSound: () => sound.toggle(),
   muted: () => sound.muted,
+  toggleMusic: () => sound.toggleMusic(),
+  musicOff: () => sound.musicOff,
 };
 const hud = new Hud(app);
 const wires = new Map<number, { send(t: string): void }>();
@@ -174,7 +176,7 @@ function think(w: World) {
 function report(list: Ev[]) {
   if (!list.length || !world) return;
   const p = me(); if (!p) return;
-  view.events(list); sound.events(list, p); hud.floats(list, p.slot);
+  view.events(list); sound.events(list, p, world); hud.floats(list, p.slot);
   for (const e of list) {
     const mine = e.slot === undefined || e.slot === p.slot;
     if (e.k === 'quest') { if (mine) hud.toast(e.slot === undefined ? `New mission: ${e.text}` : e.text!); }
@@ -261,6 +263,7 @@ view.engine.runRenderLoop(() => {
   const shown = world ?? backdrop;
   view.render(shown, paused() ? 0 : dt);
   if (world && playing) hud.update(world, dt);
+  sound.update(playing ? world : null, me(), paused() ? 0 : dt);
 });
 
 // A hidden tab stops drawing, but friends in our world should not freeze. A worker's clock keeps ticking.
@@ -271,6 +274,10 @@ clock.onmessage = () => {
   hiddenAt = now;
   if (document.hidden && (host?.count || guest)) advance(dt);
 };
+// Sound may only start from a tap or a key, so take the first one, wherever it lands.
+for (const type of ['pointerup', 'keydown']) window.addEventListener(type, () => sound.unlock(), { capture: true });
+// Menu buttons click. The fighting pads do not: what they do has its own sound.
+document.getElementById('ui')!.addEventListener('click', (e) => { const b = (e.target as Element).closest('button'); if (b && !b.classList.contains('pad')) sound.play('click'); }, { capture: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { input.clear(); void keep(); } });
 window.addEventListener('pagehide', () => void keep());
 

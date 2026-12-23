@@ -448,7 +448,7 @@ export function strikeNode(w: World, p: Player, n: Node) {
   const got = Math.min(n.left, 1 + count(p, 'gatherer'));
   n.left -= got; p.mats[n.kind] += got; gainXp(w, p, got);
   if (!n.left) n.back = w.time + 0.3;
-  emit(w, 'gather', n, { slot: p.slot, n: got, text: `+${got} ${RES_NAMES[n.kind]}` }); w.rev++;
+  emit(w, 'gather', n, { slot: p.slot, id: n.kind, n: got, text: `+${got} ${RES_NAMES[n.kind]}` }); w.rev++;
 }
 export function regrow(w: World) {
   for (const n of w.nodes) if (!n.left && w.time >= n.back) { n.left = NODE_YIELD[n.kind]; w.rev++; }

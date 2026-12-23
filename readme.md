@@ -84,7 +84,19 @@ npm run build    # type check and build to dist/
 - `tests/bot.ts` plays the whole campaign, which is how the balance is checked.
 - `src/ai` talks to OpenRouter. `src/net` is co-op: only the host simulates. `src/render` draws a small picture and scales it up with hard pixels.
 
-All art is built in code and all sound is synthesised.
+All art is built in code.
+
+### Sound
+
+Music, ambience and effects are generated with [ElevenLabs](https://elevenlabs.io) from the descriptions in `src/audio/list.ts` and kept in `src/audio/files`. A sound with no file is synthesised in code instead. To make new ones, put `ELEVENLABS_API_KEY=...` in `.env.local` (never committed), install [ffmpeg](https://ffmpeg.org) and run:
+
+```
+npm run audio -- --dry-run         # what is missing, and roughly what it costs
+npm run audio                      # make what is missing
+npm run audio -- --redo hit coin   # ask for new takes
+```
+
+This needs Node 24. Music through the API needs a paid ElevenLabs plan.
 
 ## Deployment
 
