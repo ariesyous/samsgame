@@ -4,9 +4,7 @@ import { across, along, dryOut, freshName, type GameMap, hashSeed, isWater, POOL
 import { completeQuest, emit, feel, kill, newDay, nightfall, note, openQuests, playerKey, remember, resettle, spawn } from './life';
 import { plainItem } from './items';
 import { nextRandom, pick, range } from './rng';
-import {
-  bossSpot, bountyKill, chestShut, countKill, countSlain, currentStep, drink, fillBoard, gainXp, loot, makeNodes, nextStep, nodeOpen, openChest, progress, rarityRoll, refit, regrow, RES_NAMES, strikeNode, taleOf, towerSpot, treasure, uniqueFor, wardenOf,
-} from './rpg';
+import { bossSpot, bountyKill, chestShut, countKill, countSlain, currentStep, drink, fillBoard, gainXp, loot, makeNodes, nextStep, nodeOpen, openChest, progress, rarityRoll, refit, regrow, RES_NAMES, strikeNode, taleOf, towerSpot, treasure, uniqueFor, wardenOf, CAMP_CLEAR, CAMP_REST, campReady, hunted } from './rpg';
 import { count, critOf, damageOf, leechOf, luckOf, SKILLS, skillHaste, speedOf, swingTime, weaponOf } from './stats';
 import { TALES } from './stories';
 import {
@@ -655,9 +653,14 @@ function restock(w: World, m: GameMap) {
 function stockCamps(w: World, m: GameMap) {
   // Put away the ones far from everyone.
   const gone = w.actors.filter((a) => a.pack !== undefined && !a.dead && !nearAnyone(w, a, 100) && !nearAnyone(w, a.home, 100));
-  if (gone.length) { w.actors = w.actors.filter((a) => !gone.includes(a)); w.rev++; }
+  if (gone.length) {
+    w.actors = w.actors.filter((a) => !gone.includes(a)); w.rev++;
+    // A band that was only walked past was never cleared, so its camp has nothing to rest from.
+    for (const a of gone) delete w.camps[a.pack!];
+  }
+  const sought = hunted(w);
   for (const camp of m.camps) {
-    if ((w.camps[camp.id] ?? 0) > w.time || !nearAnyone(w, camp, 72) || nearAnyone(w, camp, 20) || w.actors.some((a) => a.pack === camp.id && !a.dead)) continue;
+    if (!campReady(w, camp, sought) || !nearAnyone(w, camp, 72) || nearAnyone(w, camp, CAMP_CLEAR) || w.actors.some((a) => a.pack === camp.id && !a.dead)) continue;
     const lead = nextRandom(w) < 0.14;
     camp.kinds.forEach((kind, i) => {
       const a = spawn(w, kind, camp, 4.5);
@@ -665,7 +668,7 @@ function stockCamps(w: World, m: GameMap) {
       if (lead && i === 0) { a.elite = true; a.max = a.hp = a.max * 3; a.name = `Grim ${a.name.toLowerCase()}`; }
     });
     // It stays empty a while once cleared.
-    w.camps[camp.id] = w.time + 0.5;
+    w.camps[camp.id] = w.time + CAMP_REST;
   }
   // Named beasts wait where the board said they would.
   for (const b of w.bounties) {

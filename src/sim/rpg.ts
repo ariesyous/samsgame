@@ -3,7 +3,7 @@
  * the village works, the bounty board and each villager's own quest.
  */
 import { FOES } from './foes';
-import { type GameMap, landAt, makeMap } from './gen';
+import { type Camp, type GameMap, landAt, makeMap } from './gen';
 import { BAG_SIZE, forgeCost, isUpgrade, itemName, makeItem, makeUnique, MAX_PLUS, type Recipe, salvageYield, sellValue, temperCost, UNIQUES } from './items';
 import { LANDS } from './lands';
 import { emit, feel, note, playerKey, remember } from './life';
@@ -356,19 +356,48 @@ export function progress(w: World) {
 const DROPPERS = Object.fromEntries(RES.map((r) => [r, (Object.keys(FOES) as Kind[]).filter((k) => FOES[k].drop === r && k !== 'villager')])) as Record<Res, Kind[]>;
 const closest = <T extends Point>(list: T[], from: Point): T | null => { let best: T | null = null, bd = Infinity; for (const t of list) { const d = dist(t, from); if (d < bd) { bd = d; best = t; } } return best; };
 const campsOf = (m: GameMap, kinds: Kind[]) => m.camps.filter((c) => c.kinds.some((k) => kinds.includes(k)));
-function homeOf(m: GameMap, kind: Kind, from: Point): Point {
-  const camps = campsOf(m, [kind]);
-  if (camps.length) return closest(camps, from)!;
+
+/** Nobody turns up at a camp while a player is standing this close to it. */
+export const CAMP_CLEAR = 20;
+/** Days a camp lies empty once its band has come out, and the shorter rest while someone is after what lives there. */
+export const CAMP_REST = 0.5;
+const HUNT_REST = 0.1;
+
+/** What someone is after right now, for a favour, a bounty or the story. */
+export function hunted(w: World): Set<Kind> {
+  const out = new Set<Kind>();
+  const add = (k: Kind) => { out.add(k); if (k === 'wolf') out.add('dire'); if (k === 'bandit') out.add('archer'); };
+  for (const [id, st] of Object.entries(w.stories)) {
+    const a = st.stage % 2 ? byId(w, id) : undefined, task = a && taleOf(a)?.parts[st.stage >> 1]?.task;
+    if (task?.k === 'hunt' && st.have < task.n) add(task.foe);
+  }
+  for (const b of w.bounties) if (b.taken && b.kind === 'cull') add(b.foe!);
+  const s = currentStep(w);
+  if (s?.k === 'slay') LANDS[s.land].mobs.forEach(add);
+  return out;
+}
+/** Whether a camp's band may come out again. */
+export const campReady = (w: World, c: Camp, sought = hunted(w)) => (w.camps[c.id] ?? 0) - (c.kinds.some((k) => sought.has(k)) ? CAMP_REST - HUNT_REST : 0) <= w.time;
+/**
+ * The camp to send someone to: the nearest that will have its band out as they walk up. An emptied one,
+ * or one they are already standing in, would only leave them waiting at nothing.
+ */
+function campToVisit(w: World, camps: Camp[], from: Point): Camp | null {
+  const sought = hunted(w), away = camps.filter((c) => !w.players.some((p) => dist(p, c) <= CAMP_CLEAR));
+  return closest(away.filter((c) => campReady(w, c, sought)), from) ?? away.sort((a, b) => (w.camps[a.id] ?? 0) - (w.camps[b.id] ?? 0))[0] ?? null;
+}
+function homeOf(w: World, kind: Kind, from: Point): Point {
+  const m = makeMap(w.seed), camp = campToVisit(w, campsOf(m, [kind]), from);
+  if (camp) return camp;
   return kind === 'bandit' || kind === 'archer' ? m.places.camp : kind === 'hollow' ? m.places.ruins : m.places.forest;
 }
 /** The nearest place to get a material. */
 export function sourceOf(w: World, res: Res, p: Point): Point {
-  const m = makeMap(w.seed);
   const node = closest(w.nodes.filter((n) => n.kind === res && nodeOpen(w, n)), p);
   const beast = closest(w.actors.filter((a) => !a.dead && !a.raid && DROPPERS[res].includes(a.kind)), p);
   if (node && (!beast || dist(node, p) <= dist(beast, p))) return node;
   if (beast) return beast;
-  return DROPPERS[res].length ? homeOf(m, DROPPERS[res][0], p) : p;
+  return DROPPERS[res].length ? homeOf(w, DROPPERS[res][0], p) : p;
 }
 
 /** For a step that wants favours: whose favour the arrow is leading you on. */
@@ -398,7 +427,7 @@ export function stepSpot(w: World, p: Player): Point | null {
   if (s.k === 'reach') return m.stations[s.land].at;
   if (s.k === 'slay') {
     const near = closest(w.actors.filter((a) => !a.dead && !a.raid && a.side !== 'village' && inLand(m, a, s.land) && dist(a, p) < 60), p);
-    return near ?? closest(m.camps.filter((c) => c.land === s.land && (w.camps[c.id] ?? 0) <= w.time), p) ?? m.stations[s.land].at;
+    return near ?? campToVisit(w, m.camps.filter((c) => c.land === s.land), p) ?? m.stations[s.land].at;
   }
   if (s.k === 'favours' || s.k === 'help') {
     const lead = favourLead(w, p);
@@ -421,7 +450,7 @@ export function taskSpot(w: World, p: Player, a: Actor, t: Task): Point {
   if (t.k === 'fetch') return st?.carrier === undefined ? st?.at ?? a : a;
   if (t.k === 'hunt') {
     const want = (k: Kind) => k === t.foe || (t.foe === 'bandit' && k === 'archer') || (t.foe === 'wolf' && k === 'dire');
-    return closest(w.actors.filter((o) => !o.dead && !o.raid && want(o.kind)), p) ?? homeOf(makeMap(w.seed), t.foe, p);
+    return closest(w.actors.filter((o) => !o.dead && !o.raid && want(o.kind)), p) ?? homeOf(w, t.foe, p);
   }
   return p.mats[t.res] >= t.n ? a : sourceOf(w, t.res, p);
 }
