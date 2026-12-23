@@ -1,4 +1,5 @@
 /** Everything drawn as ordinary page elements. All words from the world or a model are escaped before use. */
+import type { Channel } from '../audio/audio';
 import { MODELS, prefs, remembered, spend } from '../ai/openrouter';
 import type { Input } from '../input/input';
 import type { View } from '../render/view';
@@ -39,8 +40,8 @@ export interface App {
   setModel(id: string): void; setCap(v: number): void; setRemember(on: boolean): void;
   exportSave(): void; exportPack(): void;
   setQuality(high: boolean): void;
-  toggleSound(): boolean; muted(): boolean;
-  toggleMusic(): boolean; musicOff(): boolean;
+  /** Volume sliders, 0 to 1. */
+  volume(channel: Channel): number; setVolume(channel: Channel, v: number): void; testSound(): void;
   name(): string; setName(v: string): void;
 }
 
@@ -245,7 +246,8 @@ export class Hud {
       <button class="big" data-a="resume">Resume</button>
       <p>World seed <b class="code">${esc(w.seed)}</b> <button class="mini" data-a="copyseed">Copy</button></p>
       ${room.guest ? '<p>You are visiting a friend’s world.</p>' : room.code ? `<p>Room code <b class="code">${esc(room.code)}</b> · ${room.friends} friend${room.friends === 1 ? '' : 's'} here <button class="mini" data-a="copylink">Copy link</button></p>` : '<button data-a="invite">Play with friends</button>'}
-      <div class="row small"><button data-a="map">Map</button><button data-a="bag">Bag</button><button data-a="journal">Quests</button><button data-a="sound">Sound: ${this.app.muted() ? 'off' : 'on'}</button><button data-a="music">Music: ${this.app.musicOff() ? 'off' : 'on'}</button>${this.app.input.device === 'keys' ? `<button data-a="mouse">Mouse: ${this.app.input.lockMouse ? 'locked in' : 'free'}</button>` : ''}${room.guest ? '' : '<button data-a="ai">AI folk</button><button data-a="export">Export save</button>'}</div>
+      <div class="row small"><button data-a="map">Map</button><button data-a="bag">Bag</button><button data-a="journal">Quests</button>${this.app.input.device === 'keys' ? `<button data-a="mouse">Mouse: ${this.app.input.lockMouse ? 'locked in' : 'free'}</button>` : ''}${room.guest ? '' : '<button data-a="ai">AI folk</button><button data-a="export">Export save</button>'}</div>
+      ${this.slider('music', 'Music')}${this.slider('fx', 'Effects')}
       ${this.controls()}
       <button data-a="quit">Save and quit to title</button></div>`);
     this.on('[data-a=resume]', () => this.app.resume());
@@ -255,12 +257,21 @@ export class Hud {
     this.on('[data-a=map]', () => this.map());
     this.on('[data-a=bag]', () => this.bag());
     this.on('[data-a=mouse]', () => { this.app.input.setLock(!this.app.input.lockMouse); this.menu(); });
-    this.on('[data-a=sound]', (el) => (el.textContent = `Sound: ${this.app.toggleSound() ? 'off' : 'on'}`));
-    this.on('[data-a=music]', (el) => (el.textContent = `Music: ${this.app.toggleMusic() ? 'off' : 'on'}`));
+    this.screen.querySelectorAll<HTMLInputElement>('input[data-vol]').forEach((el) => {
+      const channel = el.dataset.vol as Channel;
+      el.oninput = () => { this.app.setVolume(channel, Number(el.value) / 100); el.nextElementSibling!.textContent = `${el.value}%`; };
+      // Let go of the effects slider and hear how loud that is.
+      if (channel === 'fx') el.onchange = () => this.app.testSound();
+    });
     this.on('[data-a=ai]', () => this.ai(() => this.menu()));
     this.on('[data-a=export]', () => this.app.exportSave());
     this.on('[data-a=copyseed]', (el) => { void navigator.clipboard?.writeText(w.seed); el.textContent = 'Copied'; });
     this.on('[data-a=copylink]', (el) => { void navigator.clipboard?.writeText(link); el.textContent = 'Copied'; });
+  }
+
+  private slider(channel: Channel, name: string) {
+    const v = Math.round(this.app.volume(channel) * 100);
+    return `<label class="vol"><span>${name}</span><input type="range" data-vol="${channel}" min="0" max="100" step="5" value="${v}"><output>${v}%</output></label>`;
   }
 
   ai(back: () => void) {

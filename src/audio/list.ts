@@ -95,7 +95,8 @@ export const SOUNDS = {
   'music-frost': music(0.35, 'A wide icy snowfield, sparse glassy bells, high sustained strings and a distant french horn, slow, 72 bpm'),
   'music-cinder': music(0.35, 'A scorched volcanic desert, frame drums, low brass, oud, tense and hot, 88 bpm'),
   'music-barrow': music(0.35, 'A haunted land of buried kings, organ drone, solo viola, faint wordless atmosphere, solemn, 60 bpm'),
-  'music-combat': music(0.45, 'Urgent battle theme, driving drums, fast strings ostinato, bold horns, 140 bpm'),
+  // Fights are constant, so this one stays in the background: it should still be welcome the hundredth time.
+  'music-combat': music(0.3, 'Understated skirmish theme: soft hand drums, plucked lute and low strings in a gentle steady pulse, mellow wooden flute, restrained and warm, no brass, no horns, no cymbal crashes, no big climaxes, 100 bpm'),
   'music-boss': music(0.5, 'Epic boss battle theme, pounding war drums, heavy low brass, frantic strings, dire and heroic, 150 bpm'),
 } satisfies Record<string, Spec>;
 

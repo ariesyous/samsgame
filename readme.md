@@ -88,6 +88,8 @@ All art is built in code.
 
 ### Sound
 
+The menu has a volume slider each for music and for effects, which includes ambience and jingles.
+
 Music, ambience and effects are generated with [ElevenLabs](https://elevenlabs.io) from the descriptions in `src/audio/list.ts` and kept in `src/audio/files`. A sound with no file is synthesised in code instead. To make new ones, put `ELEVENLABS_API_KEY=...` in `.env.local` (never committed), install [ffmpeg](https://ffmpeg.org) and run:
 
 ```

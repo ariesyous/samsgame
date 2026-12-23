@@ -115,10 +115,9 @@ const app: App = {
   exportSave() { if (world) download(`emberwick-${world.seed}-day${Math.floor(world.time) + 1}.json`, serialize(world)); },
   exportPack() { download('pack.json', JSON.stringify(pack(), null, 2)); },
   setQuality(h) { localStorage.setItem('ew.quality', h ? 'high' : 'low'); void keep().then(() => location.reload()); },
-  toggleSound: () => sound.toggle(),
-  muted: () => sound.muted,
-  toggleMusic: () => sound.toggleMusic(),
-  musicOff: () => sound.musicOff,
+  volume: (channel) => sound.volume(channel),
+  setVolume: (channel, v) => sound.setVolume(channel, v),
+  testSound: () => { sound.play('coin'); },
 };
 const hud = new Hud(app);
 const wires = new Map<number, { send(t: string): void }>();

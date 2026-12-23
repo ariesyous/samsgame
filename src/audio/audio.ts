@@ -9,6 +9,16 @@ const takesOf = (name: Name) => Object.keys(FILES).filter((k) => k.replace(/^\.\
 const WRAP = 0.5;
 const VOLUME = 0.6;
 
+export type Channel = 'music' | 'fx';
+/** Where a volume slider was left, 0 to 1. Before there were sliders, sound and music were only on or off. */
+function saved(channel: Channel) {
+  const kept = localStorage.getItem(`ew.vol.${channel}`), n = Number(kept);
+  if (kept !== null && n >= 0 && n <= 1) return n;
+  return localStorage.getItem('ew.mute') === '1' || (channel === 'music' && localStorage.getItem('ew.music') === '0') ? 0 : 1;
+}
+/** Ears are not linear: squared, half way along the slider sounds about half as loud. */
+const gainOf = (v: number) => v * v;
+
 /**
  * One bed of looping sound at a time, faded across to the next. Only the playing and previous
  * buffers are kept, because a minute of decoded music is large.
@@ -39,7 +49,8 @@ class Bed {
     const src = this.ctx.createBufferSource(), gain = this.ctx.createGain(), t = this.ctx.currentTime;
     src.buffer = buffer; src.loop = true; src.loopStart = WRAP; src.loopEnd = WRAP + SOUNDS[name].seconds;
     gain.gain.setValueAtTime(0, t); gain.gain.linearRampToValueAtTime(SOUNDS[name].vol, t + this.fade);
-    src.connect(gain).connect(this.out); src.start(t, WRAP);
+    // Join a loop anywhere, so coming back to it does not always sound the same opening. The title begins at the top.
+    src.connect(gain).connect(this.out); src.start(t, WRAP + (name === 'music-title' ? 0 : Math.random() * SOUNDS[name].seconds));
     this.now = { src, gain };
   }
 
@@ -53,15 +64,14 @@ class Bed {
 }
 
 export class Sound {
-  private ctx: AudioContext | null = null; private out!: GainNode; private noise!: AudioBuffer;
+  private ctx: AudioContext | null = null; private effects!: GainNode; private noise!: AudioBuffer;
   private fx!: GainNode; private tunes!: GainNode; private air!: GainNode; private hearth!: GainNode; private dip!: GainNode;
   private music!: Bed; private amb!: Bed; private fire!: Bed;
   private buffers = new Map<Name, AudioBuffer[]>();
   private last: Record<string, number> = {};
   private fightUntil = 0; private bossUntil = 0; private stride = 0;
   private scene: Scene = TITLE; private pending = ''; private since = 0;
-  muted = localStorage.getItem('ew.mute') === '1';
-  musicOff = localStorage.getItem('ew.music') === '0';
+  private level: Record<Channel, number> = { music: saved('music'), fx: saved('fx') };
 
   constructor() {
     document.addEventListener('visibilitychange', () => { if (this.ctx) void (document.hidden ? this.ctx.suspend() : this.ctx.resume()); });
@@ -73,12 +83,14 @@ export class Sound {
     const c = (this.ctx = new AudioContext());
     const squash = c.createDynamicsCompressor(); squash.threshold.value = -8; squash.ratio.value = 6; squash.connect(c.destination);
     const bus = (to: AudioNode, v = 1) => { const g = c.createGain(); g.gain.value = v; g.connect(to); return g; };
-    this.out = bus(squash, this.muted ? 0 : VOLUME);
-    this.fx = bus(this.out);
-    this.tunes = bus(this.out, this.musicOff ? 0 : 1);
+    const out = bus(squash, VOLUME);
+    // The two sliders. Effects covers everything that is not the music bed: blows, jingles, birds and fire.
+    this.effects = bus(out, gainOf(this.level.fx));
+    this.tunes = bus(out, gainOf(this.level.music));
+    this.fx = bus(this.effects);
     this.dip = bus(this.tunes);
-    this.air = bus(this.out);
-    this.hearth = bus(this.out, 0);
+    this.air = bus(this.effects);
+    this.hearth = bus(this.effects, 0);
     const load = async (url: string) => c.decodeAudioData(await (await fetch(url)).arrayBuffer());
     this.music = new Bed(c, this.dip, load, 2.5);
     this.amb = new Bed(c, this.air, load, 3);
@@ -91,13 +103,17 @@ export class Sound {
       void Promise.all(takesOf(name).map(load)).then((b) => { if (b.length) this.buffers.set(name, b); }, () => {});
     }
   }
-  toggle() { this.muted = !this.muted; localStorage.setItem('ew.mute', this.muted ? '1' : '0'); if (this.ctx) this.out.gain.value = this.muted ? 0 : VOLUME; return this.muted; }
-  toggleMusic() { this.musicOff = !this.musicOff; localStorage.setItem('ew.music', this.musicOff ? '0' : '1'); if (this.ctx) this.tunes.gain.value = this.musicOff ? 0 : 1; return this.musicOff; }
+  volume(channel: Channel) { return this.level[channel]; }
+  setVolume(channel: Channel, v: number) {
+    this.level[channel] = Math.max(0, Math.min(1, v));
+    localStorage.setItem(`ew.vol.${channel}`, String(this.level[channel]));
+    if (this.ctx) (channel === 'music' ? this.tunes : this.effects).gain.value = gainOf(this.level[channel]);
+  }
 
   /** Plays a file, or returns false if there is none to play. */
   play(name: Name, level = 1) {
     const list = this.buffers.get(name), c = this.ctx;
-    if (!c || !list || this.muted) return false;
+    if (!c || !list || !this.level.fx) return false;
     const s: Spec = SOUNDS[name], src = c.createBufferSource(), g = c.createGain();
     src.buffer = list[Math.floor(Math.random() * list.length)];
     // Music keeps its pitch. Everything else wobbles a little, so repeats pass unnoticed.
@@ -117,7 +133,7 @@ export class Sound {
   /** Called every frame. `w` is null on the title screen; `dt` is 0 while the game is paused. */
   update(w: World | null, me: Player | undefined, dt: number) {
     const c = this.ctx;
-    if (!c || this.muted || c.state !== 'running') return;
+    if (!c || c.state !== 'running' || (!this.level.fx && !this.level.music)) return;
     if (!w) this.fightUntil = this.bossUntil = 0;
     const next = w && me ? sceneFor(w, me, c.currentTime < this.fightUntil) : TITLE;
     // Hold a change for a moment, so walking along a border does not flip the music back and forth.
@@ -127,9 +143,10 @@ export class Sound {
     if (urgent || c.currentTime - this.since > 1.2) this.scene = next;
     if (this.scene.music === 'music-boss') this.bossUntil = c.currentTime + 3;
     const music = c.currentTime < this.bossUntil ? 'music-boss' : this.scene.music;
-    if (!this.musicOff) this.music.set(music);
-    this.amb.set(this.scene.amb);
-    this.fire.set(next.fire > 0 ? 'amb-fire' : null);
+    // A silent channel is not worth downloading for.
+    if (this.level.music) this.music.set(music);
+    this.amb.set(this.level.fx ? this.scene.amb : null);
+    this.fire.set(this.level.fx && next.fire > 0 ? 'amb-fire' : null);
     this.hearth.gain.setTargetAtTime(next.fire, c.currentTime, 0.2);
     this.walk(w, me, dt);
   }
@@ -161,7 +178,7 @@ export class Sound {
     for (const e of list) {
       if ((e.k === 'hit' || e.k === 'hurt') && e.slot === me.slot) this.fightUntil = now + 6;
       if (e.k === 'down' && e.slot === me.slot) this.fightUntil = this.bossUntil = 0;
-      if (this.muted) continue;
+      if (!this.level.fx) continue;
       const far = Math.hypot(e.x - me.x, e.z - me.z);
       const close = ['hit', 'swing', 'die', 'hurt', 'dodge', 'arrow', 'slam', 'boss', 'gather'].includes(e.k);
       if (close && far > 22) continue;

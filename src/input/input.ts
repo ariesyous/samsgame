@@ -9,6 +9,9 @@ const PAD: Record<number, number> = { 0: Btn.Use, 1: Btn.Dodge, 2: Btn.Attack, 3
 const SKILL_KEYS = [Btn.Skill1, Btn.Skill2, Btn.Skill3];
 /** A press that moved and lasted less than this is a click or a tap, not a drag. */
 const STILL = 9, QUICK = 260;
+/** Width of a slider's handle, as styled. */
+const THUMB = 24;
+const isSlider = (el: EventTarget | null): el is HTMLInputElement => el instanceof HTMLInputElement && el.type === 'range';
 
 /** Reads keyboard, mouse, touch and gamepad, and turns whichever is in use into one frame. */
 export class Input {
@@ -48,7 +51,8 @@ export class Input {
 
   constructor(private canvas: HTMLElement) {
     window.addEventListener('keydown', (e) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement) return;
+      // Typing stays in its box. A slider only wants the arrows, so the menu keys still work over it.
+      if (e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof HTMLInputElement && !(isSlider(e.target) && (e.code === 'Escape' || e.code === 'KeyP')))) return;
       // Some browsers report the Esc that freed the mouse as well. It has already been dealt with.
       if (e.code === 'Escape' && performance.now() - this.lostAt < 150) return;
       if (e.code === 'Escape' || e.code === 'KeyP') { if (!e.repeat) this.onMenu(); return; }
@@ -77,6 +81,7 @@ export class Input {
       if (!dragging) {
         if (!this.isLocked) this.cursor.place(e.clientX, e.clientY);
         else if (!jump) this.cursor.move(e.movementX, e.movementY);
+        if (isSlider(this.pressed) && e.buttons & 1) this.slide(this.pressed);
         return;
       }
       // A second button pressed or let go during a drag arrives here, so you can swing while you look.
@@ -104,7 +109,10 @@ export class Input {
       else {
         // Locked, every click lands on the world. Hand it to whatever the pointer is really over.
         const under = this.cursor.under();
-        if (under && under !== canvas) { if (e.button === 0) this.pressed = under.closest('button') ?? under; return; }
+        if (under && under !== canvas) {
+          if (e.button === 0) { this.pressed = under.closest('button') ?? under; if (isSlider(this.pressed)) this.slide(this.pressed); }
+          return;
+        }
       }
       const { x, y } = this.cursor;
       this.drag = { x, y, at: performance.now(), moved: 0, button: e.button };
@@ -116,6 +124,7 @@ export class Input {
       if (e.button === 0 && this.pressed) {
         const was = this.pressed, under = this.cursor.under();
         this.pressed = null;
+        if (isSlider(was)) { was.dispatchEvent(new Event('change', { bubbles: true })); return; }
         if (was.isConnected && under && was.contains(under)) this.clickOn(was);
         return;
       }
@@ -141,6 +150,14 @@ export class Input {
       }
     }, { passive: false });
     window.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  /** A locked pointer cannot drag a slider by itself, so put the handle where the drawn pointer is. */
+  private slide(el: HTMLInputElement) {
+    const r = el.getBoundingClientRect(), t = Math.max(0, Math.min(1, (this.cursor.x - r.left - THUMB / 2) / (r.width - THUMB)));
+    const min = Number(el.min || 0), max = Number(el.max || 100);
+    el.value = String(min + t * (max - min));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
   /** Do what a real click would have done there. */

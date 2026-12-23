@@ -129,6 +129,15 @@ kbd { background: var(--paper); color: var(--ink); text-shadow: none; border: 2p
 .card input[name=seed], .card input[name=code] { text-transform: uppercase; }
 .card label { display: flex; flex-direction: column; gap: 3px; font: bold 13px var(--body); }
 .card label.check { flex-direction: row; gap: 8px; align-items: center; font-weight: normal; }
+.card label.vol { flex-direction: row; gap: 10px; align-items: center; flex: none; }
+.vol { white-space: nowrap; }
+.vol span { width: 7ch; }
+.vol input { -webkit-appearance: none; appearance: none; flex: 1; height: 24px; margin: 0; padding: 0; border: 0; background: none; cursor: var(--cursor-over), pointer; }
+.vol input::-webkit-slider-runnable-track { height: 10px; border: 3px solid var(--ink); border-radius: 8px; background: #fff; }
+.vol input::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 24px; margin-top: -10px; border: 3px solid var(--ink); border-radius: 50%; background: var(--gold); }
+.vol input::-moz-range-track { height: 4px; border: 3px solid var(--ink); border-radius: 8px; background: #fff; }
+.vol input::-moz-range-thumb { width: 18px; height: 18px; border: 3px solid var(--ink); border-radius: 50%; background: var(--gold); }
+.vol input + output { width: 4ch; text-align: right; }
 .card .hint { font-size: 12px; color: #6a5a48; }
 .card .warn { color: #a8301f; font-weight: bold; } .card .good { color: #1f7a3f; font-weight: bold; }
 .card b.code { font-family: var(--display); font-size: 20px; letter-spacing: 2px; user-select: text; -webkit-user-select: text; }

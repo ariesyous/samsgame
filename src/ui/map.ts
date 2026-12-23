@@ -89,12 +89,28 @@ function marks(g: CanvasRenderingContext2D, w: World, me: Player, at: (p: Point)
   for (const a of w.actors) { const q = !a.dead && a.persona ? questOf(w, a, me) : null; if (q && q.state !== 'doing') draw(a, 'dot', 2.8, '#4fe0ff'); }
   for (const s of waystones(m)) draw(s, 'star', detail ? 6 : 4.5, w.ways.includes(s.key) ? '#4fe0ff' : '#8c8f98');
   if (me.pack) draw(me.pack, 'cross', 4, '#e070e0');
-  for (const p of w.players) if (p !== me) draw(p, 'dot', 3, '#2f8fd0');
   const goal = stepSpot(w, me);
   if (goal) draw(goal, 'dot', 5, '#f6bf26');
-  const q = at(me), s = 6 * scale;
-  g.save(); g.translate(q.x, q.y); g.rotate(me.facing); g.fillStyle = '#fff'; g.strokeStyle = '#1b1b2f'; g.lineWidth = Math.max(1.2, scale);
+}
+
+/** A player's heading, pointing the way they face. */
+function arrow(g: CanvasRenderingContext2D, q: { x: number; y: number }, facing: number, s: number, col: string, edge: number) {
+  g.save(); g.translate(q.x, q.y); g.rotate(facing); g.fillStyle = col; g.strokeStyle = '#1b1b2f'; g.lineWidth = edge;
   g.beginPath(); g.moveTo(0, -s); g.lineTo(s * 0.75, s * 0.8); g.lineTo(-s * 0.75, s * 0.8); g.closePath(); g.fill(); g.stroke(); g.restore();
+}
+
+/** You on the big map: a ring that keeps beating, and the word, so nothing on the map can swallow you. */
+function youAreHere(g: CanvasRenderingContext2D, me: Player, q: { x: number; y: number }, scale: number) {
+  const ring = (r: number) => {
+    for (const [width, col] of [[6, '#1b1b2f'], [3, '#fff']] as const) { g.strokeStyle = col; g.lineWidth = width * scale; g.beginPath(); g.arc(q.x, q.y, r * scale, 0, 7); g.stroke(); }
+  };
+  const beat = (performance.now() % 1200) / 1200;
+  g.globalAlpha = 1 - beat; ring(17 + beat * 24); g.globalAlpha = 1;
+  ring(17);
+  arrow(g, q, me.facing, 11 * scale, '#ff4fd8', 2.5 * scale);
+  g.textAlign = 'center'; g.lineJoin = 'round'; g.font = `bold ${Math.round(16 * scale)}px Impact, 'Arial Black', sans-serif`;
+  g.lineWidth = 5 * scale; g.strokeStyle = '#1b1b2f'; g.fillStyle = '#fff';
+  g.strokeText('YOU', q.x, q.y + 35 * scale); g.fillText('YOU', q.x, q.y + 35 * scale);
 }
 
 /** The corner map: what is around you. */
@@ -107,6 +123,8 @@ export function drawMini(canvas: HTMLCanvasElement, w: World, me: Player) {
   g.drawImage(land, here.x - view * k, here.y - view * k, view * 2 * k, view * 2 * k, 0, 0, size, size);
   const at = (p: Point) => ({ x: half + (p.x - me.x) * zoom, y: half - (p.z - me.z) * zoom });
   marks(g, w, me, at, 1, false);
+  for (const p of w.players) if (p !== me) arrow(g, at(p), p.facing, 5, '#2f8fd0', 1.2);
+  arrow(g, at(me), me.facing, 6, '#fff', 1.2);
   // The next step stays on the rim when it is out of sight.
   const goal = stepSpot(w, me);
   if (goal) {
@@ -141,6 +159,8 @@ export function drawWorld(canvas: HTMLCanvasElement, w: World, me: Player, picke
   }
   const stone = waystones(m).find((s) => s.key === picked);
   if (stone) { const q = at(stone); g.strokeStyle = '#f6bf26'; g.lineWidth = 3 * scale; g.beginPath(); g.arc(q.x, q.y, 13 * scale, 0, 7); g.stroke(); }
+  for (const p of w.players) if (p !== me) arrow(g, at(p), p.facing, 8 * scale, '#2f8fd0', 2 * scale);
+  youAreHere(g, me, at(me), scale);
 }
 
 /** The waystone nearest to a tap on the big map, if one is close enough. `x,y` are 0..1 across the picture. */
