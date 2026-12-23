@@ -1,6 +1,6 @@
 /** The moment-to-moment game: walking, fighting, and what everyone is doing right now. */
 import { FOES } from './foes';
-import { across, along, freshName, type GameMap, hashSeed, isWater, makeMap, makeStationFolk, makeVillager, WARD } from './gen';
+import { across, along, dryOut, freshName, type GameMap, hashSeed, isWater, POOL_RIM, makeMap, makeStationFolk, makeVillager, WARD } from './gen';
 import { completeQuest, emit, feel, kill, newDay, nightfall, note, openQuests, playerKey, remember, resettle, spawn } from './life';
 import { plainItem } from './items';
 import { nextRandom, pick, range } from './rng';
@@ -92,7 +92,14 @@ export function removePlayer(w: World, slot: number) {
 
 /** Move a body, sliding along whatever is in the way. */
 export function move(m: GameMap, b: Point, dx: number, dz: number, r = 0.45) {
+  // Anyone left standing in it, from a knock or an older save, steps out.
+  if (isWater(m, b.x, b.z)) { dryOut(m.river, b, 0.05); return; }
   let x = b.x + dx, z = b.z + dz;
+  // Slide round the pools, as round a tree.
+  for (const q of m.river.pools) {
+    const ox = x - q.x, oz = z - q.z, d = Math.hypot(ox, oz), min = m.river.pool + POOL_RIM + 0.01;
+    if (d < min && d > 1e-4) { x = q.x + (ox / d) * min - (oz / d) * 0.03; z = q.z + (oz / d) * min + (ox / d) * 0.03; }
+  }
   if (isWater(m, x, z)) {
     if (!isWater(m, x, b.z)) z = b.z; else if (!isWater(m, b.x, z)) x = b.x; else return;
   }

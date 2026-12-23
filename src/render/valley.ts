@@ -1,7 +1,7 @@
 /** The land itself: ground, roads, river, buildings and everything that grows, in the valley and the five lands round it. */
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { Scene } from '@babylonjs/core/scene';
-import { along, type Building, type GameMap, landAt, type Prop, type Station, WARD } from '../sim/gen';
+import { along, type Building, type GameMap, isWater, landAt, type Prop, type Station, WARD } from '../sim/gen';
 import type { Land } from '../sim/lands';
 import { type Point, RADIUS, VALLEY } from '../sim/types';
 import { Geo } from './geo';
@@ -154,7 +154,28 @@ export function buildValley(scene: Scene, mats: Materials, m: GameMap, high: boo
   const at = (a: number, c: number): [number, number] => [dx * a + dz * c, dz * a - dx * c];
   const water = new Geo(0);
   water.plate([at(lo, -end), at(hi, -end), at(hi, end), at(lo, end)], 0.004, 0x2f8fa8);
-  for (const c of [-end, end]) { const [x, z] = at((lo + hi) / 2, c); water.plate(ring(7, 14, x, z, 0.3), 0.0045, 0x2f8fa8); }
+  // Sandy banks, and at each end a pool shut in by boulders.
+  const shore = new Geo(0), rim = new Geo(ink), sand = 0xc2ad7e, { pools: lakes, pool } = m.river;
+  for (const [from, to] of [[lo - 0.9, lo], [hi, hi + 0.9]]) shore.plate([at(from, -end), at(to, -end), at(to, end), at(from, end)], 0.002, sand);
+  lakes.forEach((p, n) => {
+    shore.plate(ring(pool + 1.5, 26, p.x, p.z), 0.0015, sand);
+    water.plate(ring(pool + 0.2, 26, p.x, p.z), 0.0045, 0x2f8fa8);
+    for (let i = 0; i < 30; i++) {
+      const a = (i / 30) * Math.PI * 2, x = p.x + Math.sin(a) * pool, z = p.z + Math.cos(a) * pool, k = i + n * 40;
+      // Leave the mouth open where the river runs in.
+      const c = Math.abs(x * dz - z * dx), mouth = c < end && Math.abs(x * dx + z * dz - (lo + hi) / 2) < (hi - lo) / 2 + 0.7;
+      if (mouth) continue;
+      // The tall ones stand at the far side.
+      const big = c > end + pool * 0.6 ? 1.7 : 1, s = 0.62 + rand(k + 300) * 0.28;
+      rim.ball(x, 0.3 * s * big, z, s, 0.8 * s * big, s, [0x9a96a0, 0x85818e, 0xaaa6ae][i % 3], { n: 6 });
+      if (i % 4 === 1) for (let j = 0; j < 3; j++) {
+        const rx = p.x + Math.sin(a + j * 0.04) * (pool - 1.1 - j * 0.2), rz = p.z + Math.cos(a + j * 0.04) * (pool - 1.1 - j * 0.2);
+        shore.box(rx, 0.35 + j * 0.1, rz, 0.08, 0.7 + j * 0.2, 0.08, 0x6a8a4a, { ink: 0 });
+      }
+    }
+  });
+  keep(shore, 'shore');
+  keep(rim, 'rim');
   keep(water, 'river', mats.water);
   const deck = new Geo(ink);
   deck.plate([at(lo - 1, -half), at(hi + 1, -half), at(hi + 1, half), at(lo - 1, half)], 0.02, 0xa87848);
@@ -187,12 +208,12 @@ export function buildValley(scene: Scene, mats: Materials, m: GameMap, high: boo
   /* ───────── small things underfoot ───────── */
   for (let i = 0; i < (high ? 620 : 120); i++) {
     const a = rand(i + 11) * Math.PI * 2, d = 11 + Math.sqrt(rand(i + 12)) * (VALLEY - 12), x = Math.sin(a) * d, z = Math.cos(a) * d, q = along(m, x, z);
-    if (q > lo - 1 && q < hi + 1 && d < end) continue;
+    if (isWater(m, x, z) || (q > lo - 1 && q < hi + 1 && d < end)) continue;
     if (i % 7 === 0) on(x, z).box(x, 0.18, z, 0.16, 0.16, 0.16, [0xf6f1e4, 0xf6bf26, 0xe85d75][i % 3], { ink: 0, ry: a });
     else if (i % 19 === 0) on(x, z).ball(x, 0.25, z, 0.6, 0.4, 0.6, 0x5a8a42, { n: 6, ink: 0 });
     else on(x, z).box(x, 0.16, z, 0.34, 0.34, 0.07, 0x5f8e40, { taper: 0.1, ink: 0, ry: a });
   }
-  for (const s of m.stations) scatter(s, high ? 260 : 80, on);
+  for (const s of m.stations) scatter(m, s, high ? 260 : 80, on);
   // Pools lie about the fen.
   const pools = new Geo(0);
   const fen = m.stations.find((s) => s.land.key === 'mire');
@@ -272,12 +293,12 @@ export function buildValley(scene: Scene, mats: Materials, m: GameMap, high: boo
 }
 
 /** What litters the ground in each land. */
-function scatter(s: Station, n: number, on: (x: number, z: number) => Geo) {
+function scatter(m: GameMap, s: Station, n: number, on: (x: number, z: number) => Geo) {
   const key = s.land.key;
   for (let i = 0; i < n; i++) {
     const seed = i * 7 + s.land.id * 9000, a = s.angle + (rand(seed) - 0.5) * (Math.PI * 2 / 5 - 0.06), d = VALLEY + 6 + rand(seed + 1) * (RADIUS - VALLEY - 8);
     const x = Math.sin(a) * d, z = Math.cos(a) * d;
-    if (Math.hypot(x - s.at.x, z - s.at.z) < 10 || Math.abs(a - s.angle) * d < 3) continue;
+    if (isWater(m, x, z) || Math.hypot(x - s.at.x, z - s.at.z) < 10 || Math.abs(a - s.angle) * d < 3) continue;
     const g = on(x, z), big = rand(seed + 2), turn = seed;
     if (key === 'thorn') {
       if (i % 5 === 0) g.cyl(x, 0.2, z, 0.08, 0.06, 0.4, 5, 0xe8e0cc, { ink: 0 }).cyl(x, 0.46, z, 0.26, 0.02, 0.18, 6, i % 2 ? 0xc04a5a : 0x9a7aff, { ink: 0, glow: i % 2 === 0 });

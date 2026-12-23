@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { cleanSeed, isWater, makeMap } from '../src/sim/gen';
+import { cleanSeed, isWater, makeMap, POOL_RIM } from '../src/sim/gen';
 import { openQuests } from '../src/sim/life';
 import { CHAPTERS, favoursDone } from '../src/sim/rpg';
 import { parse, serialize } from '../src/sim/save';
 import { byId, Btn, DAY, living, NO_INPUT, TICK, type World } from '../src/sim/types';
-import { addPlayer, advanceTime, createWorld, step } from '../src/sim/world';
+import { addPlayer, advanceTime, createWorld, move, step } from '../src/sim/world';
 import { bot } from './bot';
 
 const SEEDS = Array.from({ length: 40 }, (_, i) => cleanSeed(`T${String(i).padStart(4, '0').replace(/[01]/g, 'A')}`));
@@ -103,5 +103,36 @@ describe('playing', () => {
     for (let n = 1200; n < 1800; n++) { step(w, { 0: bot(w, n) }); step(back, { 0: bot(back, n) }); }
     expect(serialize(back)).toBe(serialize(w));
     expect(parse('{"v":2}')).toBeNull(); expect(parse(serialize(w).replace('"v":3', '"v":1'))).toBeNull(); expect(parse('nonsense')).toBeNull();
+  });
+});
+
+describe('the river', () => {
+  const seeds = ['EMB2-ABCDE', 'EMB2-PQRST', 'EMB2-4K338', 'EMB2-7KQ4M'];
+  it('stops you everywhere it is drawn, out to the far side of both pools', () => {
+    for (const seed of seeds) {
+      const m = makeMap(seed), { dx, dz, lo, hi, half, end, pools, pool } = m.river;
+      for (let c = half + 0.5; c <= end; c += 0.5) for (const side of [-c, c]) for (const a of [lo + 0.1, (lo + hi) / 2, hi - 0.1]) expect(isWater(m, dx * a + dz * side, dz * a - dx * side)).toBe(true);
+      for (const p of pools) for (let turn = 0; turn < 6.28; turn += 0.2) for (const r of [0, pool / 2, pool]) expect(isWater(m, p.x + Math.sin(turn) * r, p.z + Math.cos(turn) * r)).toBe(true);
+    }
+  });
+  it('has nothing to gather, open or fight standing in it', () => {
+    for (const seed of seeds) {
+      const m = makeMap(seed);
+      for (const p of [...m.nodes, ...m.chests, ...m.camps, ...m.trees, ...m.rocks]) expect(isWater(m, p.x, p.z)).toBe(false);
+    }
+  });
+  it('cannot be walked into, and lets out anyone left in it', () => {
+    for (const seed of seeds) {
+      const m = makeMap(seed), { pool } = m.river;
+      for (const p of m.river.pools) {
+        for (let turn = 0; turn < 6.28; turn += 0.4) {
+          const b = { x: p.x + Math.sin(turn) * (pool + 4), z: p.z + Math.cos(turn) * (pool + 4) };
+          for (let i = 0; i < 120; i++) { move(m, b, -Math.sin(turn) * 0.25, -Math.cos(turn) * 0.25); expect(Math.hypot(b.x - p.x, b.z - p.z)).toBeGreaterThanOrEqual(pool + POOL_RIM - 0.05); }
+        }
+        const stuck = { x: p.x + 1, z: p.z };
+        move(m, stuck, 0.1, 0);
+        expect(isWater(m, stuck.x, stuck.z)).toBe(false);
+      }
+    }
   });
 });

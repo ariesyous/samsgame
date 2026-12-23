@@ -42,8 +42,8 @@ export interface GameMap {
   trees: Prop[]; rocks: Prop[];
   /** Mountains between the lands and round the edge of the world. */
   peaks: Prop[];
-  /** The river is the strip where the distance along (dx,dz) is between lo and hi, except at the bridge. */
-  river: { dx: number; dz: number; lo: number; hi: number; near: Point; far: Point; bridge: Point; half: number; end: number };
+  /** The river is the strip where the distance along (dx,dz) is between lo and hi, except at the bridge. It ends in a pool each side. */
+  river: { dx: number; dz: number; lo: number; hi: number; near: Point; far: Point; bridge: Point; half: number; end: number; pools: Point[]; pool: number };
   fields: { x: number; z: number; w: number; d: number }[];
   /** Where things that can be struck for materials lie. */
   nodes: { kind: NodeKind; x: number; z: number }[];
@@ -59,10 +59,28 @@ export const WARD = 15;
 
 export const along = (m: GameMap, x: number, z: number) => x * m.river.dx + z * m.river.dz;
 export const across = (m: GameMap, x: number, z: number) => x * m.river.dz - z * m.river.dx;
+/** The rocks round a pool: you are stopped this far out from its water. */
+export const POOL_RIM = 0.8;
+/** What stops you is exactly what is drawn: the channel to its ends, and both pools. */
 export const isWater = (m: GameMap, x: number, z: number) => {
-  const a = along(m, x, z);
-  return a > m.river.lo && a < m.river.hi && Math.abs(across(m, x, z)) > m.river.half && x * x + z * z < m.river.end * m.river.end;
+  const a = along(m, x, z), c = Math.abs(across(m, x, z)), r = m.river;
+  if (a > r.lo && a < r.hi && c > r.half && c <= r.end) return true;
+  return r.pools.some((p) => Math.hypot(x - p.x, z - p.z) < r.pool + POOL_RIM);
 };
+/** Moves a spot in or near the water to the closest dry ground, `room` clear of it. */
+export function dryOut(r: GameMap['river'], p: Point, room: number) {
+  const a = p.x * r.dx + p.z * r.dz, c = p.x * r.dz - p.z * r.dx;
+  if (a > r.lo - room && a < r.hi + room && Math.abs(c) > r.half && Math.abs(c) <= r.end) {
+    const to = a < (r.lo + r.hi) / 2 ? r.lo - room : r.hi + room;
+    p.x = r.dx * to + r.dz * c; p.z = r.dz * to - r.dx * c;
+  }
+  for (const q of r.pools) {
+    const d = Math.hypot(p.x - q.x, p.z - q.z), min = r.pool + POOL_RIM + room;
+    if (d >= min) continue;
+    const ux = d > 0.01 ? (p.x - q.x) / d : r.dx, uz = d > 0.01 ? (p.z - q.z) / d : r.dz;
+    p.x = q.x + ux * (min + 0.01); p.z = q.z + uz * (min + 0.01);
+  }
+}
 const gap = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 /** Which land this spot is in, or null in the valley. */
 export function landAt(m: GameMap, x: number, z: number): Station | null {
@@ -90,7 +108,9 @@ export function makeMap(seed: string): GameMap {
     smithy: { x: 0, z: 0 }, healer: { x: 0, z: 0 }, hall: { x: 0, z: 0 },
   };
   const dir = at(ca, 1);
-  const river = { dx: dir.x, dz: dir.z, lo: 40, hi: 48, half: 3.2, near: at(ca, 37), far: at(ca, 51), bridge: at(ca, 44), end: VALLEY + 6 };
+  const end = VALLEY + 6;
+  const pools = [-end, end].map((c) => ({ x: dir.x * 44 + dir.z * c, z: dir.z * 44 - dir.x * c }));
+  const river = { dx: dir.x, dz: dir.z, lo: 40, hi: 48, half: 3.2, near: at(ca, 37), far: at(ca, 51), bridge: at(ca, 44), end, pools, pool: 7 };
 
   const buildings: Building[] = [];
   const add = (p: Point, w: number, d: number, h: number, kind: Building['kind'], roof: number, land?: number) => { buildings.push({ x: p.x, z: p.z, w, d, h, kind, roof, ...(land === undefined ? {} : { land }) }); return buildings.length - 1; };
@@ -219,6 +239,12 @@ export function makeMap(seed: string): GameMap {
     const p = at((i / 150) * Math.PI * 2, RADIUS + 6 + range(o, 0, 8)), size = range(o, 1.4, 2.4);
     peaks.push({ x: p.x, z: p.z, r: 4 * size, s: size });
   }
+
+  // Nothing grows, lies or camps in the water. Whatever landed there moves to the bank, keeping its number.
+  for (const t of [...trees, ...rocks]) dryOut(river, t, t.r + 0.5);
+  for (const p of nodes) dryOut(river, p, 1);
+  for (const p of chests) dryOut(river, p, 1.5);
+  for (const p of camps) dryOut(river, p, 6);
 
   // Looking up what is solid nearby must be quick, with this much of it.
   const CELL = 8, grid = new Map<number, Prop[]>(), key = (i: number, j: number) => i * 1000 + j;

@@ -40,6 +40,7 @@ export function paintMap(seed: string): HTMLCanvasElement {
   for (const f of m.fields) { const q = at({ x: f.x - f.w / 2, z: f.z + f.d / 2 }); g.fillStyle = '#d8b84a'; g.fillRect(q.x, q.y, f.w * k, f.d * k); }
   const { dx, dz, lo, hi, bridge, end } = m.river, mid = (lo + hi) / 2;
   line({ x: dx * mid + dz * end, z: dz * mid - dx * end }, { x: dx * mid - dz * end, z: dz * mid + dx * end }, hi - lo, '#2f8fa8');
+  for (const p of m.river.pools) dot(p, m.river.pool + 0.5, '#2f8fa8');
   dot(bridge, 4, '#a87848');
   const tree = (p: GameMap['trees'][number]) => dot(p, 1.4 * p.s, p.land === undefined ? '#3f6e42' : css(m.stations[p.land].land.leaf[0]));
   m.trees.forEach(tree);

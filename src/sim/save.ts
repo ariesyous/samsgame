@@ -1,5 +1,5 @@
 /** Worlds are kept in the browser's database, and can be written out to a file to share or keep. */
-import { makeMap, makeStationFolk } from './gen';
+import { dryOut, makeMap, makeStationFolk } from './gen';
 import { plainItem } from './items';
 import { fillBoard, makeNodes } from './rpg';
 import { maxHp, SKILLS } from './stats';
@@ -47,8 +47,11 @@ export function parse(text: string): World | null {
       (v === 2 || (Array.isArray(w.ways) && Array.isArray(w.bounties) && !!w.opened && !!w.slain && !!w.camps));
     if (!ok) return null;
     w.events = []; w.plans ??= {}; w.ideas ??= []; w.absent ??= [];
-    makeMap(w.seed);
+    const m = makeMap(w.seed);
     if (v === 2) grow(w);
+    // Where things lie comes from the map, which may have been tidied since this was saved.
+    for (const n of w.nodes) { const at = m.nodes[n.id - 1]; if (at) { n.x = at.x; n.z = at.z; } }
+    for (const st of Object.values(w.stories)) if (st.at) dryOut(m.river, st.at, 1);
     return w;
   } catch { return null; }
 }
