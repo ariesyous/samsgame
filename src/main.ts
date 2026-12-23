@@ -221,6 +221,8 @@ function advance(dt: number) {
 }
 
 input.onMenu = () => { if (!playing) return; if (!hud.open) hud.menu(); else app.resume(); };
+// Esc closes a panel or opens the menu. Leaving the window only pauses, and keeps what was open.
+input.onLetGo = () => { if (!playing) return; if (!hud.open) hud.menu(); else if (document.hasFocus()) app.resume(); };
 input.onJournal = () => { if (!playing) return; if (hud.open === 'journal') app.resume(); else if (!hud.open) hud.journal(); };
 input.onNumber = (n) => hud.key(n);
 input.onMap = () => { if (!playing) return; if (hud.open === 'map') app.resume(); else if (!hud.open || hud.open === 'menu' || hud.open === 'bag' || hud.open === 'journal') hud.map(); };

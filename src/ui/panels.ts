@@ -129,9 +129,13 @@ export function boardHtml(w: World, me: Player): string {
   const row = (b: World['bounties'][number]) => {
     const can = b.kind === 'gather' && me.mats[b.res!] >= b.need;
     const progress = !b.taken ? '' : b.kind === 'cull' ? ` · ${b.have}/${b.need}` : b.kind === 'gather' ? ` · ${Math.min(b.need, me.mats[b.res!])}/${b.need}` : ' · marked on your map';
-    return `<div class="craft ${b.taken ? 'taken' : ''}"><p><b>${esc(b.title)}</b>${progress}<br><small>${b.coin} coin · ${b.xp} experience · ${RARITY[b.rarity].toLowerCase()} gear or better</small></p>
+    // Once taken, say how it gets finished: only supplies are handed over here.
+    const how = !b.taken ? '' : b.kind === 'cull' ? 'Hunt them anywhere they live. It pays by itself on the last one.'
+      : b.kind === 'elite' ? 'Hunt it at the orange cross on your map. It pays the moment it falls.'
+      : can ? 'You have enough. Hand it over.' : `Gather ${b.need - me.mats[b.res!]} more, then hand it over at any board.`;
+    return `<div class="craft ${b.taken ? 'taken' : ''}"><p><b>${esc(b.title)}</b>${progress}<br>${how ? `<small>${esc(how)}</small><br>` : ''}<small>${b.coin} coin · ${b.xp} experience · ${RARITY[b.rarity].toLowerCase()} gear or better</small></p>
       ${!b.taken ? `<button data-cmd="take" data-id="${b.id}" ${near && taken < BOUNTY_LIMIT ? '' : 'disabled'}>Take</button>`
-        : `${can && near ? `<button data-cmd="deliver" data-id="${b.id}" class="go">Hand over</button>` : ''}<button data-cmd="drop" data-id="${b.id}" class="mini">Drop</button>`}</div>`;
+        : `${b.kind === 'gather' ? `<button data-cmd="deliver" data-id="${b.id}" class="go" ${can && near ? '' : 'disabled'}>Hand over</button>` : ''}<button data-cmd="drop" data-id="${b.id}" class="mini">Drop</button>`}</div>`;
   };
-  return `<p class="hint">Bounties: carry up to ${BOUNTY_LIMIT}. They pay when the deed is done, and new ones go up each dawn.</p>${[...w.bounties].sort((a, b) => Number(b.taken) - Number(a.taken)).map(row).join('')}`;
+  return `<p class="hint">Bounties: carry up to ${BOUNTY_LIMIT}. They are extra work, not villagers’ favours. New ones go up each dawn.</p>${[...w.bounties].sort((a, b) => Number(b.taken) - Number(a.taken)).map(row).join('')}`;
 }

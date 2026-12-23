@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { makeMap } from '../src/sim/gen';
 import { command, smalltalk } from '../src/sim/orders';
 import { forgeCost, plainItem } from '../src/sim/items';
-import { currentStep, favoursDone, questOf, taleOf } from '../src/sim/rpg';
+import { acceptQuest, currentStep, favoursDone, questOf, stepNote, stepSpot, takeBounty, taleOf } from '../src/sim/rpg';
 import { TALES } from '../src/sim/stories';
 import { Btn, living, NO_INPUT, type Player, type Point, TICK, type World } from '../src/sim/types';
 import { addPlayer, createWorld, step } from '../src/sim/world';
@@ -90,5 +90,18 @@ describe('the story', () => {
     const { w, p } = fresh();
     for (const junk of [null, 5, 'x', {}, { c: 'craft' }, { c: 'build', id: 'castle' }, { c: 'win', id: '' }, { c: 'accept', id: 'nobody' }]) command(w, p, junk);
     expect(w.built).toEqual([]); expect(w.chapter).toBe(1); expect(p.gear.weapon!.tier).toBe(0);
+  });
+});
+
+describe('the gold arrow', () => {
+  it('says who it is leading you to, and that a bounty will not do', () => {
+    const w = createWorld('EMB2-4K338'), p = addPlayer(w, 0, 'A'), s = makeMap(w.seed).stations[1];
+    step(w, {});
+    w.chapter = 5; w.step = 1; p.level = 24; p.x = s.at.x; p.z = s.at.z - 1;
+    for (const b of w.bounties.filter((x) => !x.taken).slice(0, 3)) takeBounty(w, b.id);
+    const asking = w.actors.find((a) => Math.hypot(a.x - stepSpot(w, p)!.x, a.z - stepSpot(w, p)!.z) < 0.1)!;
+    expect(stepNote(w, p)).toBe(`Talk to ${asking.name}, who has a ! over them. Bounties do not count.`);
+    acceptQuest(w, p, asking);
+    expect(stepNote(w, p)).toMatch(new RegExp(`^For ${asking.name}: `));
   });
 });

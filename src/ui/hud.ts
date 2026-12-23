@@ -7,7 +7,7 @@ import { openQuests, playerKey } from '../sim/life';
 import { LANDS } from '../sim/lands';
 import { atTrader, type Command } from '../sim/orders';
 import {
-  canPay, CHAPTERS, costText, currentStep, favoursDone, maxPotions, PERKS, POTION_COST, questOf, taleOf, taskText, WORKS, xpNeeded,
+  canPay, CHAPTERS, costText, currentStep, favoursDone, maxPotions, PERKS, POTION_COST, questOf, stepNote, taleOf, taskText, WORKS, xpNeeded,
 } from '../sim/rpg';
 import { forgeCost } from '../sim/items';
 import { SKILLS } from '../sim/stats';
@@ -111,7 +111,9 @@ export class Hud {
   close() { this.open = ''; this.live = null; this.screen.hidden = true; this.screen.innerHTML = ''; this.screen.className = 'screen'; }
   private panel(kind: Panel, html: string, cls = '') {
     this.open = kind; this.live = null; this.screen.hidden = false; this.screen.className = 'screen ' + cls; this.screen.innerHTML = html;
-    this.app.input.free(); this.app.input.clear();
+    // The title screen and drop-down lists need the real pointer back.
+    if (kind === 'title' || this.screen.querySelector('select')) this.app.input.free();
+    this.app.input.clear();
   }
   private livePanel(kind: Panel, html: () => string, bind: () => void) {
     const first = html();
@@ -208,7 +210,7 @@ export class Hud {
 
   private controls() {
     return this.app.input.device === 'touch' ? '<p class="hint">Left thumb moves. Drag on the right to look. Tap a foe to mark it. Hit fights and gathers. Use talks, picks up and opens. Drink heals. Tap the little map for the big one.</p>'
-      : `<p class="hint">WASD move · ${this.app.input.captureMouse ? 'mouse looks (click to capture)' : 'drag with the mouse or use the arrows to look'} · scroll to zoom · click or J fight and gather · click a foe to mark it · Space dodge · E talk or use · Q drink · 1 2 3 skills · M map · B bag · Tab quests · Esc menu</p>`;
+      : `<p class="hint">WASD move · drag with the mouse or use the arrows to look · scroll to zoom · click or J fight and gather · click a foe to mark it · Space dodge · E talk or use · Q drink · 1 2 3 skills · M map · B bag · Tab quests · Esc menu${this.app.input.lockMouse ? ' and frees the mouse' : ''}</p>`;
   }
 
   /** The first thing a new arrival sees: what this is about, and what to do. */
@@ -242,7 +244,7 @@ export class Hud {
       <button class="big" data-a="resume">Resume</button>
       <p>World seed <b class="code">${esc(w.seed)}</b> <button class="mini" data-a="copyseed">Copy</button></p>
       ${room.guest ? '<p>You are visiting a friend’s world.</p>' : room.code ? `<p>Room code <b class="code">${esc(room.code)}</b> · ${room.friends} friend${room.friends === 1 ? '' : 's'} here <button class="mini" data-a="copylink">Copy link</button></p>` : '<button data-a="invite">Play with friends</button>'}
-      <div class="row small"><button data-a="map">Map</button><button data-a="bag">Bag</button><button data-a="journal">Quests</button><button data-a="sound">Sound: ${this.app.muted() ? 'off' : 'on'}</button>${this.app.input.device === 'keys' ? `<button data-a="mouse">Mouse: ${this.app.input.captureMouse ? 'captured' : 'drag to look'}</button>` : ''}${room.guest ? '' : '<button data-a="ai">AI folk</button><button data-a="export">Export save</button>'}</div>
+      <div class="row small"><button data-a="map">Map</button><button data-a="bag">Bag</button><button data-a="journal">Quests</button><button data-a="sound">Sound: ${this.app.muted() ? 'off' : 'on'}</button>${this.app.input.device === 'keys' ? `<button data-a="mouse">Mouse: ${this.app.input.lockMouse ? 'locked in' : 'free'}</button>` : ''}${room.guest ? '' : '<button data-a="ai">AI folk</button><button data-a="export">Export save</button>'}</div>
       ${this.controls()}
       <button data-a="quit">Save and quit to title</button></div>`);
     this.on('[data-a=resume]', () => this.app.resume());
@@ -251,7 +253,7 @@ export class Hud {
     this.on('[data-a=journal]', () => this.journal('quests'));
     this.on('[data-a=map]', () => this.map());
     this.on('[data-a=bag]', () => this.bag());
-    this.on('[data-a=mouse]', () => { this.app.input.setCapture(!this.app.input.captureMouse); this.menu(); });
+    this.on('[data-a=mouse]', () => { this.app.input.setLock(!this.app.input.lockMouse); this.menu(); });
     this.on('[data-a=sound]', (el) => (el.textContent = `Sound: ${this.app.toggleSound() ? 'off' : 'on'}`));
     this.on('[data-a=ai]', () => this.ai(() => this.menu()));
     this.on('[data-a=export]', () => this.app.exportSave());
@@ -516,9 +518,11 @@ export class Hud {
       const ready = cost && canPay(me, cost);
       const hint = w.wave ? `Wave ${w.wave}. Defend the hearth.` : ready ? (step.k === 'work' ? 'You have what you need. Use the hearth.' : 'You have what you need. Use a forge.') : step.hint;
       const count = step.k === 'slay' ? [w.tally, step.n] : step.k === 'favours' ? [favoursDone(w), step.n] : step.k === 'help' ? [favoursDone(w, step.land), step.n] : null;
-      out.push(`<div class="main"><small>Chapter ${w.chapter} · ${esc(CHAPTERS[w.chapter - 1].name)}</small><b>${esc(step.title)}${count ? ` ${Math.min(count[0], count[1])}/${count[1]}` : ''}</b>${cost && !ready ? `<em>${esc(costText(cost, me.mats))}</em>` : ''}<span>${esc(hint)}</span></div>`);
+      // Who to see, shown on phones too, where the longer hints are tucked away.
+      const lead = stepNote(w, me);
+      out.push(`<div class="main"><small>Chapter ${w.chapter} · ${esc(CHAPTERS[w.chapter - 1].name)}</small><b>${esc(step.title)}${count ? ` ${Math.min(count[0], count[1])}/${count[1]}` : ''}</b>${cost && !ready ? `<em>${esc(costText(cost, me.mats))}</em>` : ''}${lead ? `<em>${esc(lead)}</em>` : `<span>${esc(hint)}</span>`}</div>`);
     } else out.push('<div class="main"><small>At peace</small><b>The world is yours</b><span>Take bounties at any board, hunt the echoes of old foes, and explore.</span></div>');
-    for (const b of w.bounties.filter((x) => x.taken).slice(0, 2)) out.push(`<div class="bounty"><b>${esc(b.title)}</b>${b.kind === 'cull' ? ` ${b.have}/${b.need}` : b.kind === 'gather' ? ` ${Math.min(b.need, me.mats[b.res!])}/${b.need}` : ''}</div>`);
+    for (const b of w.bounties.filter((x) => x.taken).slice(0, 2)) out.push(`<div class="bounty"><b>${esc(b.title)}</b>${b.kind === 'cull' ? ` ${b.have}/${b.need}` : b.kind === 'gather' ? ` ${Math.min(b.need, me.mats[b.res!])}/${b.need}${me.mats[b.res!] >= b.need ? ' · hand in at any board' : ''}` : ''}</div>`);
     const raid = openQuests(w).find((q) => q.kind === 'defend');
     if (raid) out.push(`<div class="urgent"><b>${esc(raid.title)} ${raid.have}/${raid.need}</b></div>`);
     const mine = w.actors.map((a) => ({ a, q: questOf(w, a, me) })).filter((x) => x.q && x.q.state !== 'offer');

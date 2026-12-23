@@ -1,4 +1,5 @@
 import { Btn, type Input as Frame } from '../sim/types';
+import { Cursor } from './cursor';
 
 export type Device = 'keys' | 'touch' | 'pad';
 
@@ -25,22 +26,31 @@ export class Input {
   onTap: (x: number, y: number) => void = () => {};
   /** The scroll wheel over the world, in pixels: positive is away. */
   onZoom: (d: number) => void = () => {};
+  /** The mouse got out: Esc, or the player went to another window. */
+  onLetGo: () => void = () => {};
   /**
-   * Off by default, so the pointer never vanishes: hold a button and drag to look.
-   * On, a click takes the mouse and moving it looks, until Esc.
+   * On by default: a click keeps the mouse inside the game, so it cannot wander to another screen.
+   * Esc lets it out. Either way you hold a button and drag to look.
    */
-  captureMouse = localStorage.getItem('ew.capture') === '1';
-  private look2: { x: number; y: number; at: number; moved: number; button: number } | null = null;
+  lockMouse = localStorage.getItem('ew.lock') !== '0';
+  private cursor = new Cursor();
+  /** The piece of the interface the locked pointer is pressing on. */
+  private pressed: HTMLElement | null = null;
+  private lostAt = -1000;
+  private drag: { x: number; y: number; at: number; moved: number; button: number } | null = null;
   playing = false;
   /** A mouse button is held on the world, so the camera is the player's to hold. */
-  get looking() { return this.look2 !== null; }
+  get looking() { return this.drag !== null; }
   private down = new Set<string>(); private held = 0; private latch = 0;
   private turn = { x: 0, y: 0 }; private stick = { x: 0, y: 0 };
   private padWas = 0; private locked = false; private letGo = false;
+  private get isLocked() { return document.pointerLockElement === this.canvas; }
 
   constructor(private canvas: HTMLElement) {
     window.addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement) return;
+      // Some browsers report the Esc that freed the mouse as well. It has already been dealt with.
+      if (e.code === 'Escape' && performance.now() - this.lostAt < 150) return;
       if (e.code === 'Escape' || e.code === 'KeyP') { if (!e.repeat) this.onMenu(); return; }
       if (!this.playing) return;
       if (/^Digit[1-3]$/.test(e.code)) {
@@ -60,67 +70,101 @@ export class Input {
     window.addEventListener('blur', () => this.clear());
     // Pointer events, not mouse events: the 3D engine cancels pointerdown, which silences mousemove while a button is held.
     window.addEventListener('pointermove', (e) => {
-      if (e.pointerType !== 'mouse' || this.device === 'touch' || !this.playing) return;
-      // A second button pressed or let go during a drag arrives here, so you can swing while you look.
-      if (e.button === 0 && (this.look2 || this.locked)) { if (e.buttons & 1) this.press(Btn.Attack); else this.release(Btn.Attack); }
-      const locked = document.pointerLockElement === canvas;
-      if (!locked && !(e.buttons && this.look2)) return;
-      if (this.look2) {
-        this.look2.moved += Math.abs(e.movementX) + Math.abs(e.movementY);
-        // A shaky click should not swing the camera.
-        if (!locked && this.look2.moved < STILL) return;
-      }
+      if (e.pointerType !== 'mouse') return;
       // Some browsers report one huge jump when the mouse is first captured.
-      if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return;
+      const jump = Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400;
+      const dragging = this.playing && this.device !== 'touch' && !!e.buttons && this.drag !== null;
+      if (!dragging) {
+        if (!this.isLocked) this.cursor.place(e.clientX, e.clientY);
+        else if (!jump) this.cursor.move(e.movementX, e.movementY);
+        return;
+      }
+      // A second button pressed or let go during a drag arrives here, so you can swing while you look.
+      if (e.button === 0) { if (e.buttons & 1) this.press(Btn.Attack); else this.release(Btn.Attack); }
+      this.drag!.moved += Math.abs(e.movementX) + Math.abs(e.movementY);
+      // A shaky click should not swing the camera.
+      if (this.drag!.moved < STILL || jump) return;
+      // While you turn the camera the pointer waits where it was.
+      this.cursor.show(false);
       this.turn.x += e.movementX * 0.0028; this.turn.y += e.movementY * 0.0022;
     });
     document.addEventListener('pointerlockchange', () => {
-      const on = document.pointerLockElement === canvas;
-      if (this.locked && !on && !this.letGo && this.playing) this.onMenu(); // Esc was pressed
-      this.locked = on; this.letGo = false;
+      const on = this.isLocked, escaped = this.locked && !on && !this.letGo && this.playing;
+      this.locked = on; this.letGo = false; this.pressed = null;
+      this.cursor.show(on);
+      if (escaped) { this.lostAt = performance.now(); this.drag = null; this.onLetGo(); }
     });
+    // Pressing a button with a free mouse locks it too, once the press has done its work.
+    window.addEventListener('click', (e) => { if (e.isTrusted && this.playing && !this.isLocked) this.capture(); });
     canvas.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
     canvas.addEventListener('pointerdown', (e) => {
       if (e.pointerType !== 'mouse' || !this.playing) return;
       this.use('keys');
-      this.look2 = { x: e.clientX, y: e.clientY, at: performance.now(), moved: 0, button: e.button };
-      if (this.captureMouse && !this.locked) this.capture();
-      if (e.button === 0) { if (!this.locked) this.onTap(e.clientX, e.clientY); this.press(Btn.Attack); }
-      // Captured, the right button dodges at once. Free, it looks, and only a plain click dodges.
-      else if (e.button === 2 && this.locked) this.press(Btn.Dodge);
+      if (!this.isLocked) this.cursor.place(e.clientX, e.clientY);
+      else {
+        // Locked, every click lands on the world. Hand it to whatever the pointer is really over.
+        const under = this.cursor.under();
+        if (under && under !== canvas) { if (e.button === 0) this.pressed = under.closest('button') ?? under; return; }
+      }
+      const { x, y } = this.cursor;
+      this.drag = { x, y, at: performance.now(), moved: 0, button: e.button };
+      this.capture();
+      if (e.button === 0) { this.onTap(x, y); this.press(Btn.Attack); }
     });
     window.addEventListener('pointerup', (e) => {
       if (e.pointerType !== 'mouse') return;
+      if (e.button === 0 && this.pressed) {
+        const was = this.pressed, under = this.cursor.under();
+        this.pressed = null;
+        if (was.isConnected && under && was.contains(under)) this.clickOn(was);
+        return;
+      }
       if (e.button === 0) this.release(Btn.Attack);
       else if (e.button === 2) {
-        const l = this.look2;
-        if (!this.locked && this.playing && l && l.button === 2 && l.moved < STILL && performance.now() - l.at < QUICK) this.press(Btn.Dodge);
+        // The right button looks, and only a plain click dodges.
+        const l = this.drag;
+        if (this.playing && l && l.button === 2 && l.moved < STILL && performance.now() - l.at < QUICK) this.press(Btn.Dodge);
         this.release(Btn.Dodge);
       }
-      if (!e.buttons) this.look2 = null;
+      if (!e.buttons) { this.drag = null; this.cursor.show(this.isLocked); }
     });
     window.addEventListener('pointercancel', (e) => { if (e.pointerType === 'mouse') this.clear(); });
     canvas.addEventListener('wheel', (e) => {
       if (!this.playing || e.ctrlKey) return;
       e.preventDefault();
-      this.onZoom(e.deltaY * (e.deltaMode === 1 ? 33 : 1));
+      const by = e.deltaY * (e.deltaMode === 1 ? 33 : 1);
+      const under = this.isLocked ? this.cursor.under() : null;
+      if (!under || under === canvas) return this.onZoom(by);
+      // Locked, scroll whichever list is under the pointer.
+      for (let n: HTMLElement | null = under; n; n = n.parentElement) {
+        if (n.scrollHeight > n.clientHeight && /auto|scroll/.test(getComputedStyle(n).overflowY)) { n.scrollTop += by; return; }
+      }
     }, { passive: false });
     window.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  /** Do what a real click would have done there. */
+  private clickOn(el: HTMLElement) {
+    if (el instanceof HTMLInputElement && /text|number/.test(el.type)) return el.focus();
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    if ((el as HTMLButtonElement).disabled) return;
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: this.cursor.x, clientY: this.cursor.y }));
   }
 
   private use(d: Device) { if (d !== this.device) { this.device = d; this.onDevice(d); } }
   press(b: number) { this.held |= b; this.latch |= b; if (b === Btn.Use) this.onUse(); }
   release(b: number) { this.held &= ~b; }
-  setCapture(on: boolean) {
-    this.captureMouse = on; localStorage.setItem('ew.capture', on ? '1' : '0');
-    if (!on) this.free();
+  setLock(on: boolean) {
+    this.lockMouse = on; localStorage.setItem('ew.lock', on ? '1' : '0');
+    if (on) this.capture(); else this.free();
   }
   capture() {
-    if (this.device !== 'keys' || !this.captureMouse) return;
-    try { void (this.canvas.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => {}); } catch { /* dragging still turns the camera */ }
+    // A drop-down list only opens for a real pointer.
+    if (this.device !== 'keys' || !this.lockMouse || this.isLocked || document.querySelector('.screen:not([hidden]) select')) return;
+    try { void (this.canvas.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => {}); } catch { /* the game plays fine with a free mouse */ }
   }
   free() { if (document.pointerLockElement) { this.letGo = true; document.exitPointerLock(); } }
-  clear() { this.look2 = null; this.held = this.latch = 0; this.down.clear(); this.stick = { x: 0, y: 0 }; this.turn = { x: 0, y: 0 }; }
+  clear() { this.drag = null; this.held = this.latch = 0; this.down.clear(); this.stick = { x: 0, y: 0 }; this.turn = { x: 0, y: 0 }; }
 
   /** Hook up the on-screen stick, the look area and the buttons. */
   bindTouch(zone: HTMLElement, look: HTMLElement, base: HTMLElement, knob: HTMLElement, buttons: Iterable<HTMLElement>) {
@@ -142,7 +186,7 @@ export class Input {
     zone.addEventListener('pointerup', end); zone.addEventListener('pointercancel', end);
 
     // Dragging anywhere on the right, buttons included, turns the camera.
-    const drag = (n: HTMLElement, taps = false) => {
+    const swipe = (n: HTMLElement, taps = false) => {
       let who = -1, x = 0, y = 0, moved = 0, at = 0;
       n.addEventListener('pointerdown', (e) => { if (who === -1) { who = e.pointerId; x = e.clientX; y = e.clientY; moved = 0; at = performance.now(); n.setPointerCapture(who); if (e.pointerType !== 'mouse') this.use('touch'); } });
       n.addEventListener('pointermove', (e) => { if (e.pointerId !== who) return; moved += Math.abs(e.clientX - x) + Math.abs(e.clientY - y); this.turn.x += (e.clientX - x) * 0.0065; this.turn.y += (e.clientY - y) * 0.0045; x = e.clientX; y = e.clientY; });
@@ -153,11 +197,11 @@ export class Input {
       };
       n.addEventListener('pointerup', off); n.addEventListener('pointercancel', off);
     };
-    drag(look, true);
-    drag(zone, true);
+    swipe(look, true);
+    swipe(zone, true);
     for (const b of buttons) {
       const bit = Btn[b.dataset.btn as keyof typeof Btn];
-      drag(b);
+      swipe(b);
       b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.classList.add('on'); this.press(bit); if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(8); });
       const up = () => { b.classList.remove('on'); this.release(bit); };
       b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);

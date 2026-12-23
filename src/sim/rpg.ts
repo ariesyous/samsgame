@@ -371,6 +371,25 @@ export function sourceOf(w: World, res: Res, p: Point): Point {
   return DROPPERS[res].length ? homeOf(m, DROPPERS[res][0], p) : p;
 }
 
+/** For a step that wants favours: whose favour the arrow is leading you on. */
+function favourLead(w: World, p: Player) {
+  const s = currentStep(w);
+  if (s?.k !== 'favours' && s?.k !== 'help') return null;
+  const mine = (a: Actor) => (s.k === 'help' ? a.land === s.land : a.land === undefined);
+  const asking = waiting(w, p).filter(mine).sort((a, b) => Number(questOf(w, b, p)!.state === 'ready') - Number(questOf(w, a, p)!.state === 'ready') || dist(a, p) - dist(b, p));
+  // Something to hand in comes first, then a favour in hand, then whoever is asking.
+  const a = asking[0] && questOf(w, asking[0], p)!.state === 'ready' ? asking[0] : w.actors.filter(mine).find((o) => questOf(w, o, p)?.state === 'doing') ?? asking[0];
+  return a ? { a, q: questOf(w, a, p)! } : null;
+}
+/** What the arrow wants of you there, in words. People often stand by a bounty board, so say who. */
+export function stepNote(w: World, p: Player): string | null {
+  const lead = favourLead(w, p);
+  if (!lead) return null;
+  const { a, q } = lead;
+  if (q.state === 'ready') return `Go back to ${a.name}.`;
+  if (q.state === 'offer') return `Talk to ${a.name}, who has a ! over them. Bounties do not count.`;
+  return `For ${a.name}: ${taskText(q.part.task, q.have)}`;
+}
 /** Where the next step wants you, for the gold arrow. */
 export function stepSpot(w: World, p: Player): Point | null {
   const s = currentStep(w), m = makeMap(w.seed);
@@ -382,15 +401,9 @@ export function stepSpot(w: World, p: Player): Point | null {
     return near ?? closest(m.camps.filter((c) => c.land === s.land && (w.camps[c.id] ?? 0) <= w.time), p) ?? m.stations[s.land].at;
   }
   if (s.k === 'favours' || s.k === 'help') {
-    const mine = (a: Actor) => (s.k === 'help' ? a.land === s.land : a.land === undefined);
-    const near = waiting(w, p).filter(mine).sort((a, b) => Number(questOf(w, b, p)!.state === 'ready') - Number(questOf(w, a, p)!.state === 'ready') || dist(a, p) - dist(b, p));
-    if (near[0] && questOf(w, near[0], p)!.state === 'ready') return near[0];
-    // Otherwise whatever a favour in hand still needs.
-    for (const a of w.actors.filter(mine)) {
-      const q = questOf(w, a, p); if (q?.state !== 'doing') continue;
-      return taskSpot(w, p, a, q.part.task);
-    }
-    return near[0] ?? (s.k === 'help' ? m.stations[s.land].at : null);
+    const lead = favourLead(w, p);
+    if (!lead) return s.k === 'help' ? m.stations[s.land].at : null;
+    return lead.q.state === 'doing' ? taskSpot(w, p, lead.a, lead.q.part.task) : lead.a;
   }
   if (s.k === 'bell') return closest(w.actors.filter((a) => a.raid && !a.dead), p) ?? m.places.hearth;
   if (s.k === 'boss') return w.actors.find((a) => a.kind === s.boss && !a.dead) ?? bossSpot(w, s.boss);

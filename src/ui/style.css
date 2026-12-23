@@ -1,13 +1,15 @@
 :root { --ink: #1b1b2f; --paper: #fff6e0; --gold: #f6bf26; --red: #d9483b; --green: #3fae66; --violet: #6a48c8;
   --body: 'Trebuchet MS', Verdana, system-ui, sans-serif; --display: Impact, 'Arial Black', 'Trebuchet MS', sans-serif; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); touch-action: none; user-select: none; -webkit-user-select: none; font-family: var(--body); color: var(--ink); }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); touch-action: none; user-select: none; -webkit-user-select: none; font-family: var(--body); color: var(--ink); cursor: var(--cursor), auto; }
 #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; image-rendering: pixelated; }
 #ui { position: fixed; inset: 0; pointer-events: none; }
 [hidden] { display: none !important; }
-button { font: bold 14px var(--body); color: var(--ink); background: var(--paper); border: 3px solid var(--ink); border-radius: 8px; padding: 8px 14px; cursor: pointer; pointer-events: auto; box-shadow: 0 3px 0 var(--ink); }
+button { font: bold 14px var(--body); color: var(--ink); background: var(--paper); border: 3px solid var(--ink); border-radius: 8px; padding: 8px 14px; cursor: var(--cursor-over), pointer; pointer-events: auto; box-shadow: 0 3px 0 var(--ink); }
 button:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
-button:disabled { opacity: .5; cursor: default; }
+button:disabled { opacity: .5; cursor: var(--cursor), default; }
+/* Our own pointer, drawn while the mouse is locked in the game. */
+#cursor { position: fixed; left: 0; top: 0; width: 32px; height: 32px; z-index: 20; pointer-events: none; }
 input, select { font: 15px var(--body); border: 3px solid var(--ink); border-radius: 8px; padding: 7px 9px; background: #fff; color: var(--ink); min-width: 0; user-select: text; -webkit-user-select: text; }
 
 .hud { position: absolute; inset: 0; }
@@ -35,7 +37,7 @@ input, select { font: 15px var(--body); border: 3px solid var(--ink); border-rad
 .corner canvas { width: 116px; height: 116px; border: 3px solid var(--ink); border-radius: 50%; background: rgb(27 27 47 / .45); }
 .tools { display: flex; gap: 6px; }
 .tools button { font-size: 12px; padding: 5px 9px; }
-.corner canvas { pointer-events: auto; cursor: pointer; }
+.corner canvas { pointer-events: auto; cursor: var(--cursor-over), pointer; }
 .target { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); width: min(250px, 34vw); text-align: center; color: var(--paper); text-shadow: 0 0 4px var(--ink), 0 2px 2px var(--ink); }
 .target span { display: block; font: 17px var(--display); } .target small { display: block; font: bold 11px var(--body); margin-bottom: 2px; }
 .target i { display: block; height: 10px; border: 3px solid var(--ink); border-radius: 6px; background: #3a2030; overflow: hidden; }

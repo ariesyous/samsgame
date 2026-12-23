@@ -63,7 +63,7 @@ Open the menu, choose **Play with friends** and send the code or link. Up to fou
 | Bag | B or I | D-pad down | Bag |
 | Quests / menu | Tab / Esc | Back / Start | On-screen buttons |
 
-The mouse cursor stays visible. If you would rather move the mouse to look, set **Mouse: captured** in the menu; Esc gives the cursor back.
+A click keeps the mouse inside the game, so it cannot wander onto another screen; Esc lets it out. Set **Mouse: free** in the menu to turn that off.
 
 **Graphics** can be High or Low on the title screen. Phones start on Low.
 
