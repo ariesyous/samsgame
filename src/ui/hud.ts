@@ -82,6 +82,12 @@ export class Hud {
     this.app.input.free(); this.app.input.clear();
   }
   private on(sel: string, f: (el: HTMLElement) => void) { this.screen.querySelectorAll<HTMLElement>(sel).forEach((el) => (el.onclick = () => f(el))); }
+  /** "Are you sure?" as one of our own cards, not the browser's box. */
+  private ask(title: string, text: string, yes: string, kind: 'title' | 'menu', done: () => void, back: () => void) {
+    this.panel(kind, `<div class="card"><h2>${esc(title)}</h2><p>${esc(text)}</p><div class="row"><button data-a="no">Not now</button><button data-a="yes" class="danger">${esc(yes)}</button></div></div>`);
+    this.on('[data-a=no]', back);
+    this.on('[data-a=yes]', done);
+  }
   private field(name: string) { return this.screen.querySelector<HTMLInputElement>(`[name=${name}]`); }
 
   toast(text: string, tone = '') {
@@ -105,8 +111,9 @@ export class Hud {
       <input type="file" accept=".json,application/json" hidden></div>`, 'clear');
     this.on('[data-a=continue]', () => this.app.continueWorld());
     this.on('[data-a=new]', () => {
-      if (saved && !saved.over && !confirm('Start a new world? It replaces your saved one. Export it first if you want to keep it.')) return;
-      this.app.newWorld(this.field('seed')!.value);
+      const typed = this.field('seed')!.value;
+      if (!saved || saved.over) return this.app.newWorld(typed);
+      this.ask('Start a new world?', 'It replaces your saved one. To keep that one, continue it and choose Export save in the menu.', 'Replace it', 'title', () => this.app.newWorld(typed), () => this.title(saved, typed));
     });
     this.on('[data-a=join]', () => { this.app.setName(this.field('who')!.value); this.app.join(this.field('code')!.value); });
     this.on('[data-a=quality]', () => this.app.setQuality(!this.app.view.high));
@@ -206,7 +213,7 @@ export class Hud {
     this.on('[data-a=more]', () => this.talk(id));
     this.on('[data-a=bye]', () => this.app.resume());
     for (const c of ['blade', 'vigour'] as const) this.on(`[data-a=${c}]`, () => { this.app.choose(id, c); setTimeout(() => this.open === 'talk' && this.talk(id, 'There. Use it well.'), 250); });
-    this.on('[data-a=provoke]', () => { if (confirm(`Attack ${a.name}? The village will remember, and the dead stay dead.`)) { this.app.choose(id, 'provoke'); this.app.resume(); } });
+    this.on('[data-a=provoke]', () => this.ask(`Attack ${a.name}?`, 'The village will remember, and the dead stay dead.', 'Draw steel', 'menu', () => { this.app.choose(id, 'provoke'); this.app.resume(); }, () => this.talk(id)));
     this.app.choose(id, 'greet');
     const form = this.screen.querySelector('form');
     if (form) form.onsubmit = (e) => {
