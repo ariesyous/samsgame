@@ -389,7 +389,7 @@ export function useTarget(w: World, p: Player): Use | null {
   }
   if (!best) return null;
   if (best.side !== 'village') return { kind: 'home', label: `Ask ${best.name} to come home`, id: best.id };
-  return best.provoked ? null : { kind: 'talk', label: `Talk to ${best.name}`, id: best.id };
+  return best.provoked ? null : { kind: 'talk', label: `Talk to ${best.name} the ${best.job}`, id: best.id };
 }
 
 function use(w: World, p: Player, u: Use) {

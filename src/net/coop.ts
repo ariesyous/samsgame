@@ -71,7 +71,7 @@ export class Host {
       if (w.rev !== this.sentRev && this.ticks % 30 === 0) { this.sentRev = w.rev; this.all({ k: 'world', world: w }); }
       const r = (v: number) => Math.round(v * 100) / 100;
       this.all({
-        k: 'snap', time: w.time, village: w.village, chapter: w.chapter, step: w.step, tally: w.tally, wave: w.wave, deep: w.deep, zones: w.zones, players: w.players.map(({ bag, ...p }) => p), events: this.events,
+        k: 'snap', time: w.time, village: w.village, chapter: w.chapter, step: w.step, tally: w.tally, wave: w.wave, deep: w.deep, zones: w.zones, players: w.players.map(({ bag, sold, ...p }) => p), events: this.events,
         actors: w.actors.map((a) => [a.id, r(a.x), r(a.z), r(a.facing), a.hp, a.state, a.dead ? r(a.deadT) : -1, r(a.hurtT), a.say]),
       });
     }
@@ -105,7 +105,7 @@ export class Guest {
       w.time = m.time as number; w.village = m.village as World['village'];
       w.chapter = m.chapter as number; w.step = m.step as number; w.tally = m.tally as number; w.wave = m.wave as number; w.deep = m.deep as World['deep']; w.zones = m.zones as World['zones'];
       // Bags are only sent with the whole world, so keep the ones we have.
-      w.players = (m.players as Player[]).map((p) => ({ ...p, bag: w.players.find((q) => q.slot === p.slot)?.bag ?? [] }));
+      w.players = (m.players as Player[]).map((p) => { const had = w.players.find((q) => q.slot === p.slot); return { ...p, bag: had?.bag ?? [], ...(had?.sold ? { sold: had.sold } : {}) }; });
       if (mine) this.adopt(mine);
       const here = new Set<string>();
       for (const [id, x, z, facing, hp, state, deadT, hurtT, say] of m.actors as [string, number, number, number, number, World['actors'][number]['state'], number, number, string][]) {

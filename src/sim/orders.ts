@@ -5,7 +5,7 @@
 import { startDeep } from './deep';
 import { makeMap } from './gen';
 import { emit, feel, nameOf, note, openQuests, playerKey, remember, validIdea, validPlan } from './life';
-import { acceptQuest, brew, build, buy, buyDraught, craft, deliverBounty, dropBounty, equip, handIn, reforge, salvage, salvageJunk, sell, takeBounty, takePerk, taleOf, temper } from './rpg';
+import { acceptQuest, brew, build, buy, buyDraught, craft, deliverBounty, dropBounty, equip, handIn, reforge, salvage, salvageJunk, sell, setKeep, takeBounty, takePerk, taleOf, temper, unsell } from './rpg';
 import { LANDS } from './lands';
 import { LANDS_NEWS, NEWCOMER_LINES } from './stories';
 import { byId, clamp, dist, type Player, type Point, QUEST_KINDS, type QuestKind, SLOTS, type Slot, type Verb, WEAPON_TYPES, type WeaponType, type World } from './types';
@@ -74,10 +74,12 @@ const within = (p: Point, at: Point, r = 6.5) => dist(p, at) < r;
 const beside = (w: World, p: Point, job: string) => w.actors.some((a) => a.job === job && !a.dead && a.side === 'village' && within(p, a));
 export const atSmith = (w: World, p: Point) => within(p, makeMap(w.seed).places.smithy) || beside(w, p, 'smith');
 export const atTrader = (w: World, p: Point) => beside(w, p, 'trader');
+/** Traders and smiths both pay for gear, so there is someone to sell to at every waystation. */
+export const atBuyer = (w: World, p: Point) => atTrader(w, p) || beside(w, p, 'smith');
 export const atBoard = (w: World, p: Point) => within(p, { x: 0, z: 0 }) || makeMap(w.seed).stations.some((s) => within(p, s.at, 14));
 
 /** Everything a player can do from a panel. A friend's game sends these too, so none of it is taken on trust. */
-export const COMMANDS = ['greet', 'provoke', 'accept', 'hand', 'craft', 'brew', 'build', 'perk', 'bell', 'equip', 'salvage', 'junk', 'sell', 'temper', 'buy', 'draught', 'travel', 'focus', 'take', 'drop', 'deliver', 'reforge', 'deep'] as const;
+export const COMMANDS = ['greet', 'provoke', 'accept', 'hand', 'craft', 'brew', 'build', 'perk', 'bell', 'equip', 'salvage', 'junk', 'sell', 'unsell', 'keep', 'temper', 'buy', 'draught', 'travel', 'focus', 'take', 'drop', 'deliver', 'reforge', 'deep'] as const;
 export interface Command { c: (typeof COMMANDS)[number]; id: string }
 
 export function command(w: World, p: Player, raw: unknown) {
@@ -94,7 +96,9 @@ export function command(w: World, p: Player, raw: unknown) {
   if (c === 'equip') { equip(w, p, Number(id)); return; }
   if (c === 'salvage') { salvage(w, p, Number(id)); return; }
   if (c === 'junk') return salvageJunk(w, p);
-  if (c === 'sell') { if (trader()) sell(w, p, Number(id)); return; }
+  if (c === 'keep') { const [which, on] = id.split(':'); setKeep(w, p, Number(which), on === '1'); return; }
+  if (c === 'sell') { if (atBuyer(w, p)) sell(w, p, id.split(',').map(Number)); return; }
+  if (c === 'unsell') { if (atBuyer(w, p)) unsell(w, p); return; }
   if (c === 'temper') { if (smith()) temper(w, p, Number(id)); return; }
   if (c === 'reforge') { if (smith()) reforge(w, p, Number(id)); return; }
   if (c === 'deep') { startDeep(w, p, Number(id)); return; }

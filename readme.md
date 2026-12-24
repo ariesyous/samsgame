@@ -32,6 +32,8 @@ The story finishing does not end the world. The village goes on, bounties keep c
 - **Take bounties** from a board at any hearth or waystation, three at a time.
 - **Gather** by striking things, **brew** healing draughts, and **build** works that defend the village or help everyone: with the stables up, you ride wherever the road is quiet.
 - **Level up** and pick one of three perks.
+- **Sell up.** Any trader or smith buys gear. The counter lays out your bag with whatever you have outgrown already ticked, and one button sells the lot. Tap a thing to keep it for good, and undo the last sale if you change your mind.
+- **Know who is who.** Traders, smiths and healers have a sign over their heads, and the same signs are on the maps and beside each waystone.
 - **Help people.** Villagers and waystation folk have their own stories and favours, marked with a `!`.
 - **Food, safety and morale** feed each other. Raided farms mean hunger, hunger means theft and desertion, fewer hands mean more raids. When morale is high, newcomers arrive.
 - **Death**: villagers die for good, and their quests with them. You wake by the hearth or a waystone, weakened. With friends, one of them can hold Use to get you up first.

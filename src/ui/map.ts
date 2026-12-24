@@ -5,6 +5,7 @@ import { RING } from '../sim/lands';
 import { chestShut, goalOf, nodeOpen, passesOpen, questOf, signpost } from '../sim/rpg';
 import { byId, clamp, EDGE, FAR, isBoss, type Player, type Point, RADIUS, VALLEY, type World } from '../sim/types';
 import { waystones } from '../sim/world';
+import { drawSign, tradeOf } from './folk';
 
 const css = (c: number) => '#' + c.toString(16).padStart(6, '0');
 const SIZE = 2048, SPAN = EDGE + 16;
@@ -108,6 +109,8 @@ function marks(g: CanvasRenderingContext2D, w: World, me: Player, at: (p: Point)
   for (const st of Object.values(w.stories)) if (st.at && st.carrier === undefined) draw(st.at, 'dot', 3, '#4fe0ff');
   for (const b of w.bounties) if (b.taken && b.spot) draw(b.spot, 'cross', 4, '#ff8a3a');
   for (const a of w.actors) { const q = !a.dead && a.persona ? questOf(w, a, me) : null; if (q && q.state !== 'doing') draw(a, 'dot', 2.8, '#4fe0ff'); }
+  // Who to go to for what. Each covers the white dot of the person it stands for, but not the blue of someone with a favour to ask.
+  if (near) for (const a of w.actors) { const sign = tradeOf(a)?.sign; if (!sign || (!open && Math.hypot(a.x, a.z) > RADIUS + 8)) continue; const q = at(a), up = questOf(w, a, me)?.state; drawSign(g, sign, q.x, q.y - (up && up !== 'doing' ? 9 * scale : 0), (detail ? 7.5 : 6.5) * scale); }
   for (const s of waystones(m)) draw(s, 'star', detail ? 6 : 4.5, w.ways.includes(s.key) ? '#4fe0ff' : '#8c8f98');
   if (me.pack) draw(me.pack, 'cross', 4, '#e070e0');
   const goal = goalOf(w, me);
