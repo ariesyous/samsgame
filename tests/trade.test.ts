@@ -9,7 +9,7 @@ import { parse, serialize } from '../src/sim/save';
 import { type Item, JOBS, living, NO_INPUT, type Player, type Point, type World } from '../src/sim/types';
 import { addPlayer, createWorld, useTarget } from '../src/sim/world';
 import { servicesAt, SERVICES, tradeOf, TRADES } from '../src/ui/folk';
-import { noPicks, sellHtml, shopHtml, ticked } from '../src/ui/panels';
+import { bagHtml, noPicks, sellHtml, shopHtml, ticked } from '../src/ui/panels';
 
 const stand = (p: Point, at: Point) => { p.x = at.x; p.z = at.z; };
 const FAR_OFF = { x: 60, z: 60 };
@@ -73,6 +73,18 @@ describe('selling in one go', () => {
     const { w, p } = packed(), n = p.bag.length, coin = p.coin;
     for (const id of ['', 'all', '-1', 'NaN,NaN', '999999', String(p.gear.weapon!.id)]) command(w, p, { c: 'sell', id });
     expect(p.bag).toHaveLength(n); expect(p.coin).toBe(coin); expect(p.gear.weapon).toBeTruthy();
+  });
+});
+
+describe('breaking down the plain ones', () => {
+  it('can only be pressed when it would do something', () => {
+    const { w, p } = packed(), greyed = () => /data-cmd="junk" disabled/.test(bagHtml(w, p, noPicks()));
+    p.bag = []; expect(greyed()).toBe(true);
+    // A Fine thing that beats what you wear is spared, so there is still nothing to press for.
+    const better = put(w, p, 9, 1); expect(greyed()).toBe(true);
+    const plain = put(w, p, 1, 0); expect(greyed()).toBe(false);
+    command(w, p, { c: 'junk', id: '' });
+    expect(p.bag).toContain(better); expect(p.bag).not.toContain(plain); expect(greyed()).toBe(true);
   });
 });
 

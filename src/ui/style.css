@@ -36,10 +36,13 @@ input, select { font: 15px var(--body); border: 3px solid var(--ink); border-rad
 .meter em { font-style: normal; text-align: right; }
 .ledger { display: flex; gap: 7px; font: bold 11px var(--body); color: var(--paper); text-shadow: 0 0 3px var(--ink), 0 1px 2px var(--ink); }
 .ledger .low { color: #ff9a8a; }
-.corner { position: absolute; right: max(10px, env(safe-area-inset-right)); top: 8px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-.corner canvas { width: 116px; height: 116px; border: 3px solid var(--ink); border-radius: 50%; background: rgb(27 27 47 / .45); }
+.corner { --face: 116px; position: absolute; right: max(10px, env(safe-area-inset-right)); top: 8px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.corner canvas { width: var(--face); height: var(--face); border: 3px solid var(--ink); border-radius: 50%; background: rgb(27 27 47 / .45); }
 .tools { display: flex; gap: 6px; }
 .tools button { font-size: 12px; padding: 5px 9px; }
+/* On a phone these sit beside the little map, thumb sized, clear of the fighting buttons below it. */
+.is-touch .tools { position: absolute; top: 0; right: calc(var(--face) + 8px); display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.is-touch .tools button { min-width: 58px; min-height: 40px; padding: 0 5px; font-size: 13px; }
 .corner canvas { pointer-events: auto; cursor: var(--cursor-over), pointer; }
 .target { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); width: min(250px, 34vw); text-align: center; color: var(--paper); text-shadow: 0 0 4px var(--ink), 0 2px 2px var(--ink); }
 .target span { display: block; font: 17px var(--display); } .target small { display: block; font: bold 11px var(--body); margin-bottom: 2px; }
@@ -47,6 +50,7 @@ input, select { font: 15px var(--body); border: 3px solid var(--ink); border-rad
 .target b { display: block; height: 100%; background: var(--red); }
 .target.deadly span { color: #ff8a6a; }
 .target:not([hidden]) ~ .toasts { top: 62px; }
+.is-touch .target { width: min(250px, 30vw); }
 .skills { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); display: flex; gap: 6px; white-space: nowrap; }
 .skills button { font-size: 12px; padding: 3px 8px; display: flex; gap: 5px; align-items: center; min-width: 76px; justify-content: center; opacity: .75; }
 .skills button.ready { opacity: 1; background: var(--gold); } .skills button.locked { opacity: .45; }
@@ -65,7 +69,7 @@ input, select { font: 15px var(--body); border: 3px solid var(--ink); border-rad
 .banner { position: absolute; left: 50%; top: 24%; transform: translateX(-50%); width: min(520px, 60vw); display: flex; flex-direction: column; align-items: center; text-align: center; color: var(--paper); text-shadow: 0 0 5px var(--ink), 0 2px 3px var(--ink), 0 0 12px var(--ink); animation: drop .3s ease-out; }
 .banner b { font: 30px var(--display); color: var(--gold); -webkit-text-stroke: 1px var(--ink); }
 .banner span { font: bold 14px var(--body); }
-.levelup { position: absolute; left: 50%; bottom: 112px; transform: translateX(-50%); background: var(--gold); font: 16px var(--display); white-space: nowrap; }
+.levelup { position: absolute; left: 50%; bottom: 112px; translate: -50% 0; background: var(--gold); font: 16px var(--display); white-space: nowrap; }
 .toasts { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 5px; width: min(420px, 46vw); }
 .toasts div { background: var(--paper); border: 3px solid var(--ink); border-radius: 8px; padding: 5px 12px; font-weight: bold; font-size: 14px; text-align: center; animation: drop .25s ease-out; }
 .toasts div.bad { background: #ffd6cc; } .toasts div.good { background: #d9f5d0; }
@@ -82,7 +86,7 @@ kbd { background: var(--paper); color: var(--ink); text-shadow: none; border: 2p
 .floats b.ward { color: #ffe08a; }
 .floats b.got { color: #c8ffb0; font: bold 13px var(--body); -webkit-text-stroke: 0; }
 @keyframes rise { to { margin-top: -38px; opacity: 0; } }
-.labels { position: absolute; inset: 0; overflow: hidden; }
+.labels { position: absolute; inset: 0; overflow: hidden; z-index: 0; }
 .tag { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 1px; font: bold 12px var(--body); color: #fff; text-shadow: 0 0 3px #000, 0 1px 2px #000; white-space: nowrap; }
 .tag.ai span { color: #d9ccff; } .tag.friend span { color: #9fd8ff; } .tag.foe span { color: #ffb0a0; }
 .tag q { quotes: none; max-width: 220px; white-space: normal; text-align: center; background: var(--paper); color: var(--ink); text-shadow: none; border: 2px solid var(--ink); border-radius: 8px; padding: 2px 7px; font-weight: normal; }
@@ -228,7 +232,7 @@ mark.q { background: var(--gold); border-radius: 4px; padding: 0 5px; }
 .foot button:not(.big) { font-size: 12px; padding: 6px 10px; }
 @media (max-height: 500px) {
   .about { min-height: 0; padding: 4px 8px; } .tag em mark { font-size: 10px; } .counter span { font-size: 11px; }
-  .corner canvas { width: 82px; height: 82px; }
+  .corner { --face: 82px; }
   .left { gap: 4px; top: 7px; } .me { width: 210px; } .hp { height: 16px; } .hp span { line-height: 10px; font-size: 10px; }
   .purse, .clock { font-size: 11px; } .ledger { font-size: 9px; } .res { font-size: 9px; }
   .jobs { width: 196px; gap: 3px; } .jobs div.main span { display: none; } .jobs div { font-size: 10px; padding: 2px 6px; } .jobs div.main b { font-size: 12px; } .jobs small { display: none; }
@@ -237,6 +241,7 @@ mark.q { background: var(--gold); border-radius: 4px; padding: 0 5px; }
   .boss { bottom: 8px; width: 34vw; font-size: 13px; } .boss i { height: 9px; }
   body:not(.is-touch) .boss { bottom: 40px; }
   .levelup { bottom: 40px; font-size: 13px; }
+  .is-touch .levelup { left: 160px; bottom: 44px; translate: none; min-height: 40px; }
   .card { gap: 6px; padding: 10px 14px; } .card h1 { font-size: 36px; } .card h2 { font-size: 21px; } .card h3 { font-size: 18px; } .card p { font-size: 12px; } .card .line { font-size: 14px; min-height: 0; }
   .card button { padding: 6px 10px; font-size: 13px; } .card button.big, .card button.go { font-size: 17px; } .card input, .card select { padding: 4px 8px; font-size: 14px; }
   .card.talk { width: min(520px, 70vw); }
@@ -245,3 +250,7 @@ mark.q { background: var(--gold); border-radius: 4px; padding: 0 5px; }
   .tools { gap: 4px; } .tools button { font-size: 11px; padding: 4px 6px; }
   .mapwrap .side .hint { font-size: 10px; }
 }
+/* The shortest phones have no room for this above the Use button. The Quests screen has it too. */
+@media (max-height: 310px) { .is-touch .ledger { display: none; } }
+/* The narrowest have no gap beside the stick for this either, so it goes above it. */
+@media (max-width: 620px) { .is-touch .levelup { left: max(10px, env(safe-area-inset-left)); bottom: 146px; } }

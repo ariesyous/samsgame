@@ -161,10 +161,9 @@ export function setKeep(w: World, p: Player, id: number, on: boolean) {
   if (on) item.keep = true; else delete item.keep;
   w.rev++;
 }
-/** Break down everything plain at once. Fine things and better are left alone. */
-export function salvageJunk(w: World, p: Player) {
-  for (const i of p.bag.filter((x) => !x.keep && (x.rarity === 0 || (x.rarity === 1 && !isUpgrade(p.gear, x))))) salvage(w, p, i.id);
-}
+/** What goes when you break down everything plain at once: common things, and Fine ones you have no use for. */
+export const junkOf = (p: Player) => p.bag.filter((x) => !x.keep && (x.rarity === 0 || (x.rarity === 1 && !isUpgrade(p.gear, x))));
+export function salvageJunk(w: World, p: Player) { for (const i of junkOf(p)) salvage(w, p, i.id); }
 export const findItem = (p: Player, id: number) => p.bag.find((x) => x.id === id) ?? (Object.values(p.gear) as (Item | null)[]).find((x) => x?.id === id) ?? null;
 export function canTemper(w: World, p: Player, item: Item) {
   const c = temperCost(item);
