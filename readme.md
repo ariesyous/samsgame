@@ -4,7 +4,7 @@ A free 3D role-playing game that runs in the browser, on computers and phones, a
 
 ## How it plays
 
-You arrive in Emberwick and work through eight chapters. The first three happen in the valley around the village. The other five each open a new land beyond it, with its own waystation, people, monsters and boss.
+You arrive in Emberwick and work through thirteen chapters. The first three happen in the valley around the village. The next five each open a land in the ring around it, and the last five open a far land behind each of those, through a pass at the back of the old boss's lair. Every land has its own waystation, people, monsters and boss.
 
 | Chapter | Where | Ends with |
 |---|---|---|
@@ -16,14 +16,21 @@ You arrive in Emberwick and work through eight chapters. The first three happen 
 | 6. The Hoarfather | Frostreach | Hrimgar the Hoarfather |
 | 7. Ash on the Wind | the Cinder Waste | Vyrakka, the Ash Drake |
 | 8. The Pale Crown | the Barrowlands | the Pale Regent |
+| 9. The Last Week of Autumn | the Amberwold | the Hart King |
+| 10. Eleven Ships | the Glass Shore | Old Wreckback |
+| 11. Mother of Weather | Stormcrag | Skarnhild, the Storm Roc |
+| 12. The Last Shift | the Brassworks | the Foreman |
+| 13. The Unlit | Starfall | the Unlit |
 
-The story finishing does not end the world. The village goes on, bounties keep coming, and each boss returns as a stronger echo two days after it falls. The next step is always shown at the top left, with a gold arrow to where it is.
+The story finishing does not end the world. The village goes on, bounties keep coming, each boss returns as a stronger echo two days after it falls, and the stairs under the ruins have no bottom. The next thing to do is always shown at the top left, with a gold arrow to where it is, whether or not there is a chapter left.
 
-- **Fight.** Your weapon is a blade, axe, spear, maul or daggers, and each swings differently. Three skills open at levels 3, 6 and 10: Leap Strike, Ember Bolt and Whirlwind. A gold ring marks who you are fighting, red rings mark the rest of their pack, and the top of the screen names them.
-- **Gear up.** Weapon, helm, armour and charm, in five rarities, all shown on your hero. Find it, buy it, or forge it from what you gather, then temper it up to +5. The **bag** holds 30 things to wear, sell or break down.
+- **Fight.** Your weapon is a blade, axe, spear, maul or daggers, and each swings differently. Five skills open at levels 3, 6, 10, 20 and 42: Leap Strike, Ember Bolt, Whirlwind, Hearth Ward and Dawnfall. A gold ring marks who you are fighting, red rings mark the rest of their pack, and the top of the screen names them.
+- **Gear up.** Weapon, helm, armour and charm, in five rarities, all shown on your hero. There is a tier for every land. Find it, buy it, or forge it from what you gather, then temper it up to +5, or further once you have been deep enough. A smith can also draw new bonuses for a thing you like. The **bag** holds 30 things to wear, sell or break down.
+- **Go below.** From chapter 4 the door in the ruins opens on stairs with no last step. Pick a depth, see what is odd about it and what it pays, and hold the door against three waves. Every fifth depth has something with a name at the bottom, and lets every forge temper one step further, up to +15.
+- **Mind the land.** The far lands have weather of their own: stampedes, geysers, lightning, steam and falling stars. It marks the ground first, and it never takes the last of your health. **Old lamps**, five to a land, make everyone 1% stronger for good and calm the land around them.
 - **Explore.** The **map** shows the whole world. Walk up to a waystone to wake it, then travel there from anywhere. Look out for chests.
 - **Take bounties** from a board at any hearth or waystation, three at a time.
-- **Gather** by striking things, **brew** healing draughts, and **build** works that defend the village.
+- **Gather** by striking things, **brew** healing draughts, and **build** works that defend the village or help everyone: with the stables up, you ride wherever the road is quiet.
 - **Level up** and pick one of three perks.
 - **Help people.** Villagers and waystation folk have their own stories and favours, marked with a `!`.
 - **Food, safety and morale** feed each other. Raided farms mean hunger, hunger means theft and desertion, fewer hands mean more raids. When morale is high, newcomers arrive.
@@ -55,7 +62,7 @@ Open the menu, choose **Play with friends** and send the code or link. Up to fou
 | Zoom | Scroll wheel | | |
 | Fight and gather | Left click or J | X or right trigger | Hit |
 | Mark a foe | Click it | | Tap it |
-| Skills | 1, 2, 3 | Left bumper, right bumper, left trigger | Leap, Bolt, Whirl |
+| Skills | 1 to 5 | Left bumper, right bumper, left trigger, D-pad left, D-pad right | Leap, Bolt, Whirl, Ward, Dawn |
 | Dodge | Space, Shift or right click | B | Dodge |
 | Talk, pick up, forge, build, revive | E | A | Use |
 | Drink a draught | Q | Y | Drink |
@@ -69,7 +76,7 @@ A click keeps the mouse inside the game, so it cannot wander onto another screen
 
 ## Saving
 
-The world is saved in your browser every few seconds. **Export save** writes it to a file, which you can keep or send to someone to carry on from. Saves from the three-chapter version carry over, hero and village included.
+The world is saved in your browser every few seconds. **Export save** writes it to a file, which you can keep or send to someone to carry on from. Saves from the three-chapter and eight-chapter versions carry over, hero and village included, and pick up at the next chapter.
 
 ## Development
 
@@ -80,8 +87,8 @@ npm test         # simulation, campaign, co-op and AI-gate tests
 npm run build    # type check and build to dist/
 ```
 
-- `src/sim` is the whole game with no graphics: `gen.ts` (seeds and the map), `lands.ts` (the five outer lands), `foes.ts` (monsters and bosses), `items.ts` (gear), `stats.ts` (skills and what gear adds up to), `world.ts` (walking, fighting and bosses), `rpg.ts` (chapters, perks, works, bounties and villager quests), `stories.ts` (the villagers), `life.ts` (deeds, village numbers, missions, raids), `orders.ts` (the gate for player commands and AI).
-- `tests/bot.ts` plays the whole campaign, which is how the balance is checked.
+- `src/sim` is the whole game with no graphics: `gen.ts` (seeds and the map), `lands.ts` (the ring of five lands and the five far ones), `hazards.ts` (weather, and the marks bosses put on the ground), `deep.ts` (the stairs under the ruins), `foes.ts` (monsters and bosses), `items.ts` (gear), `stats.ts` (skills and what gear adds up to), `world.ts` (walking, fighting and bosses), `rpg.ts` (chapters, perks, works, bounties and villager quests), `stories.ts` (the villagers), `life.ts` (deeds, village numbers, missions, raids), `orders.ts` (the gate for player commands and AI).
+- `tests/bot.ts` plays the whole campaign, which is how the balance is checked. `tests/saves` holds worlds from the eight-chapter version, to prove they still open.
 - `src/ai` talks to OpenRouter. `src/net` is co-op: only the host simulates. `src/render` draws a small picture and scales it up with hard pixels.
 
 All art is built in code.

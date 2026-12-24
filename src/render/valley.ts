@@ -1,26 +1,25 @@
-/** The land itself: ground, roads, river, buildings and everything that grows, in the valley and the five lands round it. */
+/** The land itself: ground, roads, river, buildings and everything that grows, in the valley, the ring of lands round it and the far lands behind those. */
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { Scene } from '@babylonjs/core/scene';
-import { along, type Building, type GameMap, isWater, landAt, type Prop, type Station, WARD } from '../sim/gen';
-import type { Land } from '../sim/lands';
-import { type Point, RADIUS, VALLEY } from '../sim/types';
-import { Geo } from './geo';
+import { along, bearings, type Building, type GameMap, isWater, landAt, type Prop, type Station, WARD } from '../sim/gen';
+import { type Land, RING } from '../sim/lands';
+import { EDGE, FAR, type Point, RADIUS, VALLEY } from '../sim/types';
+import { Geo, rand, ring } from './geo';
+import { cap, scatterFar, sight, treeFar } from './farlands';
 import { HAZE, type Materials } from './materials';
 
 export interface Valley {
   setBurnt(burnt: number[]): void; flame: Mesh;
+  /** The gates in the passes, and the door in the ruins. */
+  setOpen(passes: boolean, door: boolean): void;
   /** Stop drawing what is lost in the haze. */
   cull(x: number, z: number): void;
   dispose(): void;
 }
 
-const rand = (n: number) => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
 /** The side of one square of scenery, drawn and hidden as a whole. */
 const CELL = 46;
 
-function ring(r: number, n: number, cx = 0, cz = 0, wobble = 0): [number, number][] {
-  return Array.from({ length: n }, (_, i) => { const a = (i / n) * Math.PI * 2, d = r * (1 + (rand(i + r) - 0.5) * wobble); return [cx + Math.sin(a) * d, cz + Math.cos(a) * d]; });
-}
 function strip(g: Geo, ax: number, az: number, bx: number, bz: number, w: number, y: number, color: number) {
   const dx = bx - ax, dz = bz - az, l = Math.hypot(dx, dz) || 1, nx = (-dz / l) * w / 2, nz = (dx / l) * w / 2;
   g.plate([[ax + nx, az + nz], [bx + nx, bz + nz], [bx - nx, bz - nz], [ax - nx, az - nz]], y, color);
@@ -57,6 +56,7 @@ function house(b: Building, burnt: boolean, ink: number): Geo {
 
 /** A tree of the sort that grows in that land. */
 function tree(g: Geo, t: Prop, land: Land, i: number) {
+  if (land.far) return treeFar(g, t, land, i);
   const s = t.s, { x, z } = t, c = land.leaf[i % 2], trunk = land.trunk, turn = i * 2.4;
   const limb = (y: number, len: number, lean: number, ry: number) => g.box(x + Math.cos(ry) * len * 0.4, y * s, z - Math.sin(ry) * len * 0.4, len * s, 0.14 * s, 0.14 * s, trunk, { ry, rz: lean });
   switch (land.tree) {
@@ -95,23 +95,34 @@ export function buildValley(scene: Scene, mats: Materials, m: GameMap, high: boo
     let g = cells.get(key); if (!g) cells.set(key, (g = new Geo(ink)));
     return g;
   };
-  const P = m.places;
+  const P = m.places, near5 = m.stations.slice(0, RING.length), far5 = m.stations.slice(RING.length);
   const polar = (a: number, r: number): Point => ({ x: Math.sin(a) * r, z: Math.cos(a) * r });
 
   /* ───────── the ground, laid in layers a little apart so they never fight ───────── */
   const land = new Geo(0);
-  land.plate(ring(RADIUS + 90, 32), -0.07, 0x5f6470);
-  for (const s of m.stations) {
+  land.plate(ring(EDGE + 110, 48), -0.07, 0x5f6470);
+  for (const s of near5) {
     const pts: [number, number][] = [[0, 0]];
     for (let i = 0; i <= 10; i++) { const p = polar(s.angle - Math.PI / 5 + (i / 10) * (Math.PI * 2 / 5), RADIUS + 20); pts.push([p.x, p.z]); }
     land.plate(pts, -0.055, s.land.ground);
+  }
+  for (const s of far5) {
+    const c = s.centre!;
+    land.plate(ring(FAR.r + 24, 40, c.x, c.z), -0.048, s.land.ground);
+    // The floor of the pass, trodden by both sides.
+    const a = polar(s.angle, FAR.gate - 14), b = polar(s.angle, FAR.inner + 10);
+    strip(land, a.x, a.z, b.x, b.z, FAR.pass * 2 + 5, -0.043, s.land.patch);
   }
   land.plate(ring(VALLEY + 6, 56, 0, 0, 0.06), -0.04, 0x86b45a);
   for (let i = 0; i < (high ? 220 : 60); i++) {
     const a = rand(i) * Math.PI * 2, d = Math.sqrt(rand(i + 900)) * VALLEY;
     land.plate(ring(1.5 + rand(i + 50) * 3.5, 7, Math.sin(a) * d, Math.cos(a) * d, 0.6), -0.032 + (i % 5) * 0.001, [0x7aa852, 0x93c064, 0x80ae56][i % 3]);
   }
-  for (const s of m.stations) for (let i = 0; i < (high ? 110 : 30); i++) {
+  for (const s of far5) for (let i = 0; i < (high ? 130 : 36); i++) {
+    const n = i + s.land.id * 500, a = rand(n) * Math.PI * 2, d = Math.sqrt(rand(n + 7)) * (FAR.r + 6);
+    land.plate(ring(2 + rand(n + 3) * 6, 7, s.centre!.x + Math.sin(a) * d, s.centre!.z + Math.cos(a) * d, 0.7), -0.03 + (i % 5) * 0.001, i % 4 ? s.land.patch : s.land.road);
+  }
+  for (const s of near5) for (let i = 0; i < (high ? 110 : 30); i++) {
     const n = i + s.land.id * 500, a = s.angle + (rand(n) - 0.5) * (Math.PI * 2 / 5), d = VALLEY - 2 + rand(n + 7) * (RADIUS - VALLEY);
     const p = polar(a, d);
     land.plate(ring(1.6 + rand(n + 3) * 5, 7, p.x, p.z, 0.7), -0.03 + (i % 5) * 0.001, i % 4 ? s.land.patch : s.land.ground);
@@ -141,7 +152,8 @@ export function buildValley(scene: Scene, mats: Materials, m: GameMap, high: boo
     }
   };
   for (const s of m.stations) {
-    road(polar(s.angle, 58), s.at, 2.8, s.land.road, s.land.id * 40);
+    // From the valley to the first station, or out of the old lair behind you and through the pass.
+    road(polar(s.angle, s.gate ? 226 : 58), s.at, 2.8, s.land.road, s.land.id * 40);
     road(s.at, s.lair, 2.4, s.land.road, s.land.id * 40 + 20);
     land.plate(ring(WARD - 2, 20, s.at.x, s.at.z, 0.14), -0.009, s.land.road);
     land.plate(ring(17, 22, s.lair.x, s.lair.z, 0.2), -0.008, s.land.patch);
@@ -187,7 +199,7 @@ export function buildValley(scene: Scene, mats: Materials, m: GameMap, high: boo
   /* ───────── trees, rocks and mountains ───────── */
   m.trees.forEach((t, i) => {
     const g = on(t.x, t.z), s = t.s;
-    if (t.land !== undefined) return tree(g, t, m.stations[t.land].land, i);
+    if (t.land !== undefined) { tree(g, t, m.stations[t.land].land, i); return; }
     const c = [0x3f7a4a, 0x4f8c4c, 0x2f6a4e][i % 3];
     g.cyl(t.x, 0.7 * s, t.z, 0.28 * s, 0.2 * s, 1.4 * s, 5, 0x6a4630);
     if (i % 4 === 0) g.ball(t.x, 2.5 * s, t.z, 1.35 * s, 1.25 * s, 1.35 * s, 0x6a9a40, { n: 6 }).ball(t.x + 0.5 * s, 3.1 * s, t.z + 0.3 * s, 0.75 * s, 0.7 * s, 0.75 * s, 0x7fae4a, { n: 6 });
@@ -202,8 +214,10 @@ export function buildValley(scene: Scene, mats: Materials, m: GameMap, high: boo
     const s = landAt(m, p.x, p.z) ?? m.stations[0], h = p.r * (2 + rand(i) * 0.9), g = on(p.x, p.z), outer = Math.hypot(p.x, p.z) > RADIUS;
     g.cyl(p.x, h / 2 - 0.2, p.z, p.r * 1.25, p.r * 0.08, h, 6, s.land.rock, { ry: i, ink: outer ? 0 : ink });
     if (!outer) g.cyl(p.x + p.r * 0.7, h * 0.2, p.z + p.r * 0.4, p.r * 0.7, 0.1, h * 0.45, 5, s.land.rock, { ry: i * 2, ink: 0 });
-    if (s.land.key === 'frost' || h > 11) g.cyl(p.x, h * 0.84 - 0.2, p.z, p.r * 0.29, p.r * 0.09, h * 0.33, 6, s.land.key === 'cinder' ? 0xd8622a : 0xf2f6fc, { ry: i, ink: 0, glow: s.land.key === 'cinder' });
+    const top = cap(s.land);
+    if (s.land.key === 'frost' || h > 11) g.cyl(p.x, h * 0.84 - 0.2, p.z, p.r * 0.29, p.r * 0.09, h * 0.33, 6, top.color, { ry: i, ink: 0, glow: top.glow });
   });
+  m.sights.forEach((p, i) => sight(on(p.x, p.z), p, m.stations[p.land!], i));
 
   /* ───────── small things underfoot ───────── */
   for (let i = 0; i < (high ? 620 : 120); i++) {
@@ -213,7 +227,8 @@ export function buildValley(scene: Scene, mats: Materials, m: GameMap, high: boo
     else if (i % 19 === 0) on(x, z).ball(x, 0.25, z, 0.6, 0.4, 0.6, 0x5a8a42, { n: 6, ink: 0 });
     else on(x, z).box(x, 0.16, z, 0.34, 0.34, 0.07, 0x5f8e40, { taper: 0.1, ink: 0, ry: a });
   }
-  for (const s of m.stations) scatter(m, s, high ? 260 : 80, on);
+  for (const s of near5) scatter(m, s, high ? 260 : 80, on);
+  for (const s of far5) scatterFar(s, high ? 420 : 120, on);
   // Pools lie about the fen.
   const pools = new Geo(0);
   const fen = m.stations.find((s) => s.land.key === 'mire');
@@ -221,6 +236,13 @@ export function buildValley(scene: Scene, mats: Materials, m: GameMap, high: boo
     const a = fen.angle + (rand(i + 70) - 0.5) * 1.1, p = polar(a, 104 + rand(i + 71) * 130);
     if (Math.abs(a - fen.angle) * Math.hypot(p.x, p.z) < 8 || Math.hypot(p.x - fen.at.x, p.z - fen.at.z) < WARD + 4 || Math.hypot(p.x - fen.lair.x, p.z - fen.lair.z) < 18) continue;
     pools.plate(ring(1.8 + rand(i + 72) * 4, 9, p.x, p.z, 0.5), -0.004, 0x2f6a6a);
+  }
+  // Warm shallows all over the Glass Shore, and the sea itself beyond the last rocks.
+  const shoreland = far5.find((s) => s.land.key === 'glass');
+  if (shoreland) for (let i = 0; i < 60; i++) {
+    const c = shoreland.centre!, a = rand(i + 170) * Math.PI * 2, d = 12 + Math.sqrt(rand(i + 171)) * (FAR.r - 10), x = c.x + Math.sin(a) * d, z = c.z + Math.cos(a) * d;
+    if (Math.abs(bearings(shoreland, x, z).side) < 8 || Math.hypot(x - shoreland.at.x, z - shoreland.at.z) < WARD + 5 || Math.hypot(x - shoreland.lair.x, z - shoreland.lair.z) < 20) continue;
+    pools.plate(ring(2.2 + rand(i + 172) * 5, 11, x, z, 0.4), -0.004, 0x2f6a6a);
   }
   if (!pools.empty) keep(pools, 'pools', mats.water);
 
@@ -242,8 +264,6 @@ export function buildValley(scene: Scene, mats: Materials, m: GameMap, high: boo
     on(x, z).box(x, 0.45, z, 0.16, 0.9, 0.16, 0x8a6a48);
     if (i < 5) on(x, z).box(x + f.w / 10, 0.66, z, f.w / 5, 0.1, 0.07, 0x8a6a48, { ink: 0 });
   }
-  // A sealed door in the ruins.
-  green.box(P.ruins.x, 1.5, P.ruins.z, 2.6, 3, 0.7, 0x70737e).box(P.ruins.x, 1.3, P.ruins.z + 0.38, 1.4, 2.4, 0.1, 0x3a2a6b).box(P.ruins.x, 2.0, P.ruins.z + 0.45, 0.4, 0.4, 0.05, 0x9a7aff, { glow: true, ink: 0, rz: 0.78 });
   keep(green, 'green');
 
   /* ───────── waystations and lairs ───────── */
@@ -289,7 +309,42 @@ export function buildValley(scene: Scene, mats: Materials, m: GameMap, high: boo
     built = m.buildings.map((b, i) => { const mesh = house(b, burnt.includes(i), ink).build('house' + i, scene); mesh.material = mats.land; return mesh; });
   };
   setBurnt([]);
-  return { setBurnt, flame, cull, dispose() { for (const x of [...meshes, ...built, ...chunks.map((c) => c.mesh)]) x.dispose(); built = []; chunks.length = 0; } };
+  let doors: Mesh | null = null, set = '';
+  const setOpen = (passes: boolean, door: boolean) => {
+    const now = `${passes}${door}`;
+    if (doors && now === set) return;
+    set = now; doors?.dispose();
+    const g = new Geo(ink);
+    for (const s of far5) gate(g, s, passes);
+    ruinDoor(g, P.ruins, door);
+    doors = g.build('doors', scene); doors.material = mats.land; doors.alwaysSelectAsActiveMesh = true;
+  };
+  setOpen(false, false);
+  return { setBurnt, setOpen, flame, cull, dispose() { doors?.dispose(); for (const x of [...meshes, ...built, ...chunks.map((c) => c.mesh)]) x.dispose(); built = []; chunks.length = 0; } };
+}
+
+/** Two old towers across a pass. Shut, there is a wall of stone and cold light between them. */
+function gate(g: Geo, s: Station, open: boolean) {
+  const at = s.gate!, a = s.angle, sin = Math.sin(a), cos = Math.cos(a), rock = 0x7a7888, light = open ? s.land.mote.color : 0x9ad8ff;
+  const put = (side: number, y: number, out: number, w: number, h: number, d: number, c: number, o = {}) => g.box(at.x + side * cos + out * sin, y, at.z - side * sin + out * cos, w, h, d, c, { ry: a, ...o });
+  for (const k of [-1, 1]) {
+    put(k * 8.2, 4.2, 0, 3.2, 8.4, 3.2, rock, { taper: 0.82 }); put(k * 8.2, 8.7, 0, 3.4, 0.7, 3.4, 0x5c5a6c); put(k * 8.2, 9.9, 0, 1.1, 1.8, 1.1, light, { glow: true, ink: 0, taper: 0.1 });
+    for (const f of [-1, 1]) put(k * 8.2, 4.6, f * 1.55, 0.7, 2.6, 0.12, light, { glow: true, ink: 0, taper: 0.4 });
+  }
+  put(0, 9.1, 0, 14, 1.1, 1.5, rock); put(0, 9.9, 0, 5, 0.7, 1.3, 0x5c5a6c); put(0, 9.1, -0.8, 1.2, 1.2, 0.12, light, { glow: true, ink: 0, rz: 0.785 });
+  if (open) for (const k of [-1, 1]) put(k * 6.3, 3.9, 2.6, 0.7, 7.6, 5.6, 0x5c5a6c); // the leaves stand back against the walls
+  else {
+    for (const k of [-1, 1]) { put(k * 3.3, 4.1, 0, 6.5, 8.2, 0.8, 0x5c5a6c); put(k * 3.3, 4.1, -0.5, 4.6, 6, 0.14, 0x4a4858); for (let i = 0; i < 3; i++) put(k * 3.3, 2.1 + i * 2, -0.6, 3.4 - i * 0.7, 0.24, 0.1, light, { glow: true, ink: 0 }); }
+    put(0, 4.4, -0.7, 1.5, 1.5, 0.2, light, { glow: true, ink: 0, rz: 0.785 });
+  }
+}
+/** The door under the ruins: sealed at first, then standing open on a stair that goes down a long way. */
+function ruinDoor(g: Geo, p: Point, open: boolean) {
+  const { x, z } = p, stone = 0x70737e;
+  if (!open) { g.box(x, 1.5, z, 2.6, 3, 0.7, stone).box(x, 1.3, z + 0.38, 1.4, 2.4, 0.1, 0x3a2a6b).box(x, 2.0, z + 0.45, 0.4, 0.4, 0.05, 0x9a7aff, { glow: true, ink: 0, rz: 0.78 }); return; }
+  for (const k of [-1, 1]) g.box(x + k * 1.25, 1.6, z, 0.7, 3.2, 1.1, stone).box(x + k * 1.25, 3.6, z, 0.36, 0.7, 0.36, 0x9a7aff, { glow: true, ink: 0, taper: 0.1 }).box(x + k * 2.5, 0.55, z + 1.9, 0.5, 1.1, 0.5, stone, { taper: 0.7 }).box(x + k * 2.5, 1.35, z + 1.9, 0.3, 0.5, 0.3, 0x9a7aff, { glow: true, ink: 0, taper: 0.1 });
+  g.box(x, 3.3, z, 3.4, 0.5, 1.3, stone).box(x, 1.5, z - 0.3, 1.9, 3, 0.2, 0x0c0a18, { ink: 0 }).box(x, 1.4, z - 0.16, 1.2, 1.9, 0.04, 0x3a2a7a, { glow: true, ink: 0, taper: 0.6 }).box(x, 1.2, z - 0.12, 0.6, 1.2, 0.04, 0x8a6aff, { glow: true, ink: 0, taper: 0.5 });
+  for (let i = 0; i < 3; i++) g.box(x, 0.3 - i * 0.1, z + 0.35 + i * 0.4, 1.9, 0.2, 0.42, 0x5a5d68);
 }
 
 /** What litters the ground in each land. */

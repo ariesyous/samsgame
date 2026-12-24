@@ -6,31 +6,39 @@ export const DAY = 360;
 export const MAX_PLAYERS = 4;
 /** The valley the story starts in. World seeds lay it out exactly as they always have. */
 export const VALLEY = 92;
-/** The edge of the world, out past the five lands around the valley. */
+/** The edge of the ring of five lands around the valley, where the first mountains stand. */
 export const RADIUS = 250;
+/**
+ * The far lands: a round country behind each lair, reached by one pass through the mountains.
+ * All but `r`, its size, are distances from the hearth.
+ */
+export const FAR = { gate: 251, inner: 266, station: 304, centre: 360, lair: 418, r: 94, pass: 6.5 } as const;
+/** The outermost mountains. */
+export const EDGE = 470;
 
-export const Btn = { Attack: 1, Dodge: 2, Use: 4, Potion: 8, Skill1: 16, Skill2: 32, Skill3: 64 } as const;
-export const ALL_BUTTONS = 127;
+export const Btn = { Attack: 1, Dodge: 2, Use: 4, Potion: 8, Skill1: 16, Skill2: 32, Skill3: 64, Skill4: 128, Skill5: 256 } as const;
+export const ALL_BUTTONS = 511;
 export interface Input { mx: number; mz: number; buttons: number }
 export const NO_INPUT: Input = { mx: 0, mz: 0, buttons: 0 };
 
 export interface Point { x: number; z: number }
 
 export type Side = 'village' | 'bandit' | 'wild';
-export const BOSSES = ['greyjaw', 'chief', 'king', 'broodmother', 'miremother', 'giant', 'drake', 'regent'] as const;
+export const BOSSES = ['greyjaw', 'chief', 'king', 'broodmother', 'miremother', 'giant', 'drake', 'regent', 'hart', 'wreckback', 'roc', 'colossus', 'unlit'] as const;
 export type BossKind = (typeof BOSSES)[number];
 export type MobKind =
   | 'wolf' | 'dire' | 'bandit' | 'archer' | 'hollow'
-  | 'boar' | 'spider' | 'bogling' | 'spitter' | 'frostwolf' | 'yeti' | 'wisp' | 'imp' | 'cinder' | 'revenant' | 'shade';
+  | 'boar' | 'spider' | 'bogling' | 'spitter' | 'frostwolf' | 'yeti' | 'wisp' | 'imp' | 'cinder' | 'revenant' | 'shade'
+  | 'stag' | 'lion' | 'crab' | 'siren' | 'drowned' | 'harpy' | 'golem' | 'wasp' | 'sentry' | 'voidling' | 'seer' | 'titan';
 export type Kind = 'villager' | MobKind | BossKind;
 
 export const JOBS = ['farmer', 'woodcutter', 'guard', 'trader', 'healer', 'smith'] as const;
 export type Job = (typeof JOBS)[number];
 
-export const RES = ['wood', 'stone', 'iron', 'herb', 'pelt', 'shard', 'silk', 'scale', 'frost', 'obsidian', 'bone'] as const;
+export const RES = ['wood', 'stone', 'iron', 'herb', 'pelt', 'shard', 'silk', 'scale', 'frost', 'obsidian', 'bone', 'amber', 'coral', 'storm', 'brass', 'star'] as const;
 export type Res = (typeof RES)[number];
 export type Mats = Record<Res, number>;
-export const noMats = (): Mats => ({ wood: 0, stone: 0, iron: 0, herb: 0, pelt: 0, shard: 0, silk: 0, scale: 0, frost: 0, obsidian: 0, bone: 0 });
+export const noMats = () => Object.fromEntries(RES.map((r) => [r, 0])) as Mats;
 
 export const SLOTS = ['weapon', 'helm', 'armour', 'charm'] as const;
 export type Slot = (typeof SLOTS)[number];
@@ -43,7 +51,7 @@ export interface Item {
   id: number; slot: Slot;
   /** Weapons only. */
   type?: WeaponType;
-  /** 0 to 8, roughly the chapter it belongs to. */
+  /** 0 to 13, roughly the chapter it belongs to. */
   tier: number;
   /** 0 common, 1 fine, 2 rare, 3 epic, 4 legendary. */
   rarity: number;
@@ -97,8 +105,10 @@ export interface Actor extends Point {
   bounty?: number;
   /** Above 0 while this one has been roused and looks further for its foe. */
   angry?: number;
-  /** Seconds it has been stunned or knocked about. */
-  echo?: number;
+  /** One that has grown past its kind: the level it stands at, and how much harder it hits for it. */
+  lvl?: number; might?: number;
+  /** Came up through the door in the ruins. It wants the heroes and nobody else. */
+  deep?: boolean;
 }
 
 export interface Player extends Point {
@@ -107,6 +117,12 @@ export interface Player extends Point {
   atkT: number; atkCd: number; chain: number; chainT: number; struck: boolean;
   dodgeT: number; dodgeCd: number; dx: number; dz: number;
   hurtT: number; invuln: number; weakT: number; potionT: number;
+  /** Harm a ward will still take for you, and how long it lasts. */
+  shield: number; shieldT: number;
+  /** On the open road with no foe about, on a horse from the stables. */
+  riding: boolean;
+  /** World time when the stars may next catch you as you fall. */
+  graceAt: number;
   /** Above 0 while lying on the ground, waiting for a friend or for death. */
   downT: number; reviveT: number;
   coin: number; potions: number; mats: Mats;
@@ -167,17 +183,30 @@ export interface Entry { day: number; text: string; tone: 'good' | 'bad' | 'info
 export type NodeKind = Exclude<Res, 'pelt'>;
 /** Something that can be struck for materials. It comes back a while after it is used up. */
 export interface Node extends Point { id: number; kind: NodeKind; left: number; back: number }
-/** A patch of ground about to be hit: stand clear. `fx,fz` is where an arrow flies from. */
-export interface Zone extends Point { r: number; t: number; dur: number; damage: number; kind: 'slam' | 'arrow' | 'bolt'; fx: number; fz: number; side: Side; by: string }
+/** A patch of ground about to be hit: stand clear. `fx,fz` is where an arrow flies from. What is 'sky' falls out of it, and what the land does is 'land'. */
+export interface Zone extends Point { r: number; t: number; dur: number; damage: number; kind: 'slam' | 'arrow' | 'bolt' | 'sky' | 'land' | 'dawn'; fx: number; fz: number; side: Side; by: string }
 /** Where each villager's own quest has got to: 0 to ask, 1 doing, 2 to ask again, 3 doing, and so on. */
 export interface Story { stage: number; have: number; at?: Point; carrier?: number }
 
 export type EvKind = 'swing' | 'hit' | 'hurt' | 'dodge' | 'die' | 'coin' | 'quest' | 'done' | 'fail' | 'dawn' | 'night' | 'raid' | 'down' | 'revive' | 'say' | 'toast'
-  | 'gather' | 'level' | 'goal' | 'chapter' | 'boss' | 'arrow' | 'slam' | 'craft' | 'drink' | 'won' | 'loot' | 'skill' | 'way' | 'travel';
+  | 'lamp' | 'ward' | 'deep' | 'gather' | 'level' | 'goal' | 'chapter' | 'boss' | 'arrow' | 'slam' | 'craft' | 'drink' | 'won' | 'loot' | 'skill' | 'way' | 'travel';
 export interface Ev extends Point { k: EvKind; text?: string; slot?: number; id?: string; n?: number; fx?: number; fz?: number; crit?: boolean }
 
+/** A trip down through the door in the ruins. Each depth is a few waves, then something large. */
+export interface Deep {
+  /** The deepest anyone here has cleared. */
+  best: number;
+  /** The depth being fought now, or 0. */
+  now: number;
+  wave: number; waveT: number;
+  /** What is odd about it this time. */
+  twist: Twist;
+}
+export const TWISTS = ['none', 'swift', 'crowded', 'broken', 'champions'] as const;
+export type Twist = (typeof TWISTS)[number];
+
 export interface World {
-  v: 3;
+  v: 4;
   seed: string;
   rng: number;
   /** Days since the world began. 1.25 is mid-morning on the first day. */
@@ -210,6 +239,11 @@ export interface World {
   /** Waystones that have been woken. */
   ways: string[];
   bounties: Bounty[];
+  /** Lamps lit in the far lands, by their place on the map. */
+  lit: number[];
+  deep: Deep;
+  /** Seconds until a far land does its worst again. */
+  skyT: number;
   /** Chest index, and merchant's goods already bought, to the time they come back. */
   opened: Record<string, number>;
   /** Boss to the world time it last fell, so its echo can rise. */
@@ -219,7 +253,7 @@ export interface World {
   /** Ticks up whenever something slow-changing does, so co-op only resends it then. */
   rev: number;
   spawnT: number; towerT: number; raidDay: number; duskDay: number;
-  /** Set once when an older save is brought into the bigger world. */
+  /** Set once when an older save is brought into a bigger world. */
   grew?: boolean;
   /** What just happened. Cleared every step. */
   events: Ev[];

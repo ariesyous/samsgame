@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SOUNDS, type Spec } from '../src/audio/list';
 import { deathOf, sceneFor } from '../src/audio/scene';
 import { makeMap } from '../src/sim/gen';
+import { LANDS } from '../src/sim/lands';
 import { BOSSES } from '../src/sim/types';
 import { addPlayer, createWorld } from '../src/sim/world';
 
@@ -25,7 +26,10 @@ describe('audio', () => {
   it('gives each land its own sound', () => {
     const w = setup();
     for (const s of makeMap(w.seed).stations) {
-      expect(sceneFor(w, s.at, false)).toMatchObject({ music: `music-${s.land.key}`, amb: `amb-${s.land.key}` });
+      const scene = sceneFor(w, s.at, false);
+      expect(SOUNDS[scene.music].sort).toBe('music'); expect(SOUNDS[scene.amb!].sort).toBe('loop');
+      expect(scene.music).not.toBe('music-village');
+      if (!s.land.far) expect(scene).toMatchObject({ music: `music-${s.land.key}`, amb: `amb-${s.land.key}` });
     }
   });
 
@@ -36,7 +40,7 @@ describe('audio', () => {
   });
 
   it('names a real sound for every death, and loops no longer than one take can cover', () => {
-    for (const k of ['wolf', 'bandit', 'hollow', 'spider', 'yeti', ...BOSSES] as const) expect(SOUNDS[deathOf(k)]).toBeDefined();
+    for (const k of ['wolf', 'bandit', 'hollow', 'spider', 'yeti', ...LANDS.flatMap((l) => l.mobs), ...BOSSES] as const) expect(SOUNDS[deathOf(k)]).toBeDefined();
     for (const s of Object.values(SOUNDS) as Spec[]) if (s.sort === 'loop') expect(s.seconds).toBeLessThanOrEqual(26);
   });
 });

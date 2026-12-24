@@ -56,7 +56,7 @@ describe('getting stronger', () => {
     const { w, p } = fresh();
     p.pending = 1; p.offer = ['edge', 'vigour', 'swift'];
     command(w, p, { c: 'perk', id: 'spin' }); expect(p.perks).toEqual([]);
-    command(w, p, { c: 'perk', id: 'vigour' }); expect(p.perks).toEqual(['vigour']); expect(p.max).toBe(125); expect(p.offer).toEqual([]);
+    command(w, p, { c: 'perk', id: 'vigour' }); expect(p.perks).toEqual(['vigour']); expect(p.max).toBe(129); expect(p.offer).toEqual([]);
     expect(p.pending).toBe(0);
   });
   it('drinks to heal', () => {

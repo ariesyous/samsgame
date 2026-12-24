@@ -1,6 +1,7 @@
 /** A carried weapon must not cut into the hero carrying it, whatever is worn and at every point of a stride. */
 import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { describe, expect, it, vi } from 'vitest';
+import { TOP_TIER } from '../src/sim/items';
 import { Geo } from '../src/render/geo';
 import { grip, heroLook } from '../src/render/models';
 import { type Item, type Player, WEAPON_TYPES, type WeaponType } from '../src/sim/types';
@@ -73,7 +74,7 @@ function cuts(type: WeaponType, tier: number) {
 describe('carrying a weapon', () => {
   for (const type of WEAPON_TYPES) {
     it(`keeps the ${type} clear of the body at every tier`, () => {
-      for (let tier = 0; tier <= 8; tier++) expect(cuts(type, tier), `tier ${tier}`).toEqual([]);
+      for (let tier = 0; tier <= TOP_TIER; tier++) expect(cuts(type, tier), `tier ${tier}`).toEqual([]);
     }, 30_000);
   }
 });

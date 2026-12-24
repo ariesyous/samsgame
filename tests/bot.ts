@@ -1,12 +1,15 @@
+import { deepest } from '../src/sim/deep';
 import { forgeCost, isUpgrade } from '../src/sim/items';
 import { makeMap } from '../src/sim/gen';
 import { command } from '../src/sim/orders';
-import { canPay, currentStep, forgeTier, maxPotions, nodeOpen, POTION_COST, questOf, smithSpot, stepSpot, taleOf, WORKS } from '../src/sim/rpg';
+import { canPay, currentStep, forgeTier, maxPotions, nodeOpen, POTION_COST, questOf, signpost, smithSpot, stepSpot, taleOf, WORKS } from '../src/sim/rpg';
 import { Btn, byId, dist, type Input, NO_INPUT, type Point, SLOTS, type World } from '../src/sim/types';
 import { canTravel, hostileToPlayer, route, useTarget, waystones } from '../src/sim/world';
 
 /** What the bot remembers between steps, so it can get itself unstuck. */
 const memory = new WeakMap<World, Map<number, { at: Point; since: number; turn: number; detour: number }>>();
+/** So that two copies of a world can be played alike from here on. */
+export const forget = (w: World) => memory.delete(w);
 
 /**
  * A plain-minded player: fights what is close, steps out of red ground, gathers what the next step needs,
@@ -45,6 +48,7 @@ export function bot(w: World, n: number, slot = 0): Input {
   const step = currentStep(w);
   const boss = step?.k === 'boss' ? w.actors.find((a) => a.kind === step.boss && !a.dead && dist(a, p) < 24) : undefined;
   const foe = boss ?? foes[0];
+  if (step?.k === 'deep' && !w.deep.now) command(w, p, { c: 'deep', id: String(deepest(w)) });
   let goal: Point | null = foe ?? stepSpot(w, p);
   // Anything affordable is worth a visit to a forge.
   if (!foe) {
@@ -58,10 +62,10 @@ export function bot(w: World, n: number, slot = 0): Input {
     }
   }
   const u = useTarget(w, p);
-  if (u && ['pack', 'take', 'give', 'free', 'item', 'chest'].includes(u.kind) && n % 10 < 5) buttons |= Btn.Use;
+  if (u && ['pack', 'take', 'give', 'free', 'item', 'chest', 'lamp'].includes(u.kind) && n % 10 < 5) buttons |= Btn.Use;
   const node = w.nodes.find((o) => nodeOpen(w, o) && dist(o, p) < 2.4);
   if ((foe && dist(foe, p) < (foe === boss ? 4.4 : 3.4)) || node) buttons |= Btn.Attack;
-  if (foe && dist(foe, p) < 9 && n % 20 < 3) buttons |= [Btn.Skill1, Btn.Skill2, Btn.Skill3][Math.floor(n / 20) % 3];
+  if (foe && dist(foe, p) < 9 && n % 20 < 3) buttons |= [Btn.Skill1, Btn.Skill2, Btn.Skill3, Btn.Skill4, Btn.Skill5][Math.floor(n / 20) % 5];
 
   const danger = w.zones.find((z) => z.side !== 'village' && z.damage && dist(z, p) < z.r + 0.6);
   if (danger) {
@@ -87,8 +91,8 @@ export function bot(w: World, n: number, slot = 0): Input {
     if (dist(s.at, p) < 2 && dist(goal, p) > 2.5) { s.detour = n + 45; s.turn = -s.turn; }
     s.at = { x: p.x, z: p.z }; s.since = n;
   }
-  const via = route(m, p, goal), dx = via.x - p.x, dz = via.z - p.z, d = Math.hypot(dx, dz);
-  if (d < 1.4 && via === goal) return { ...NO_INPUT, buttons };
+  const via = route(m, p, foe ? goal : signpost(m, p, goal)), dx = via.x - p.x, dz = via.z - p.z, d = Math.hypot(dx, dz);
+  if (d < 1.4 && dist(p, goal) < 1.4) return { ...NO_INPUT, buttons };
   if (n < s.detour) return { mx: (-dz / d) * s.turn + (dx / d) * 0.3, mz: (dx / d) * s.turn + (dz / d) * 0.3, buttons };
   return { mx: dx / d, mz: dz / d, buttons };
 }

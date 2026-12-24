@@ -3,10 +3,10 @@
  * Changing how the valley is laid out changes what old codes mean, so bump VERSION when you do.
  * The lands outside it have their own dice, so they can grow without disturbing the valley.
  */
-import { LANDS, type Land } from './lands';
+import { FARLANDS, type Land, RING } from './lands';
 import { nextRandom, pick, range } from './rng';
 import { TALES } from './stories';
-import { type Actor, type Job, type MobKind, type NodeKind, type Persona, type Point, RADIUS, VALLEY } from './types';
+import { type Actor, clamp, FAR, type Job, type MobKind, type NodeKind, type Persona, type Point, RADIUS, VALLEY } from './types';
 
 export const VERSION = 'EMB2';
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -35,6 +35,8 @@ export interface Station {
   angle: number;
   /** The waystation, and the old thing's lair. */
   at: Point; lair: Point;
+  /** Far lands only: the middle of the round country, and the door in the pass that leads to it. */
+  centre?: Point; gate?: Point;
 }
 export interface GameMap {
   places: Record<Place, Point>;
@@ -50,6 +52,10 @@ export interface GameMap {
   stations: Station[];
   camps: Camp[];
   chests: (Point & { tier: number })[];
+  /** Old lamps in the far lands, waiting for someone to light them. */
+  lamps: (Point & { land: number })[];
+  /** The big things you steer by in the far lands: wrecks, windmills, chimneys. */
+  sights: Prop[];
   /** Solid things near a spot. */
   near(x: number, z: number): Prop[];
 }
@@ -82,13 +88,37 @@ export function dryOut(r: GameMap['river'], p: Point, room: number) {
   }
 }
 const gap = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
-/** Which land this spot is in, or null in the valley. */
-export function landAt(m: GameMap, x: number, z: number): Station | null {
-  if (Math.hypot(x, z) < VALLEY + 8) return null;
+/** The land of the ring that lies in this direction from the hearth. */
+export function wedgeAt(m: GameMap, x: number, z: number): Station {
   const a = Math.atan2(x, z);
   let best = m.stations[0];
-  for (const s of m.stations) if (Math.abs(gap(a, s.angle)) < Math.abs(gap(a, best.angle))) best = s;
+  for (let i = 1; i < RING.length; i++) if (Math.abs(gap(a, m.stations[i].angle)) < Math.abs(gap(a, best.angle))) best = m.stations[i];
   return best;
+}
+/** Which land this spot is in, or null in the valley. */
+export function landAt(m: GameMap, x: number, z: number): Station | null {
+  const r = Math.hypot(x, z);
+  if (r < VALLEY + 8) return null;
+  const s = wedgeAt(m, x, z);
+  return r > FAR.gate + 4 ? m.stations[s.land.id + RING.length] : s;
+}
+/** How far out along a land's own bearing a spot is, and how far to the side. */
+export const bearings = (s: Station, x: number, z: number) => { const c = Math.cos(s.angle), n = Math.sin(s.angle); return { out: x * n + z * c, side: x * c - z * n }; };
+/** The world has an edge: the ring, the passes out of it and the round lands beyond. Moves a spot outside all of them to the nearest one. */
+export function confine(m: GameMap, p: Point) {
+  const r = Math.hypot(p.x, p.z);
+  if (r <= RADIUS) return;
+  const s = wedgeAt(m, p.x, p.z), { out, side } = bearings(s, p.x, p.z);
+  const deep = Math.hypot(out - FAR.centre, side);
+  if (deep <= FAR.r || (Math.abs(side) <= FAR.pass && out < FAR.centre)) return;
+  const spots: [number, number][] = [
+    [(out * RADIUS) / r, (side * RADIUS) / r],
+    [clamp(out, RADIUS - 1, FAR.centre), clamp(side, -FAR.pass, FAR.pass)],
+    [FAR.centre + ((out - FAR.centre) * FAR.r) / deep, (side * FAR.r) / deep],
+  ];
+  const [u, v] = spots.reduce((a, b) => (Math.hypot(b[0] - out, b[1] - side) < Math.hypot(a[0] - out, a[1] - side) ? b : a));
+  const c = Math.cos(s.angle), n = Math.sin(s.angle);
+  p.x = u * n + v * c; p.z = u * c - v * n;
 }
 
 const cache = new Map<string, GameMap>();
@@ -178,7 +208,7 @@ export function makeMap(seed: string): GameMap {
 
   const bearing = { forest: fo, farm: fa, quarry: qu, camp: ca, ruins: ru };
   const o = { rng: hashSeed(seed + ':lands') };
-  for (const land of LANDS) {
+  for (const land of RING) {
     const angle = bearing[land.beyond];
     const station: Station = { land, angle, at: at(angle, 128), lair: at(angle, 212) };
     stations.push(station);
@@ -240,6 +270,65 @@ export function makeMap(seed: string): GameMap {
     peaks.push({ x: p.x, z: p.z, r: 4 * size, s: size });
   }
 
+  /* ───────── the far lands, behind them ───────── */
+
+  const q = { rng: hashSeed(seed + ':far') }, lamps: GameMap['lamps'] = [], sights: Prop[] = [];
+  // The passes are cut through mountains that were already there.
+  const inPass = (p: Prop) => stations.some((st) => { const b = bearings(st, p.x, p.z); return b.out > FAR.gate - 12 && Math.abs(b.side) < FAR.pass + p.r; });
+  peaks.splice(0, peaks.length, ...peaks.filter((p) => !inPass(p)));
+  for (const land of FARLANDS) {
+    const angle = bearing[land.beyond];
+    // Out is along the bearing from the middle of the round land. Side is across it.
+    const spot = (out: number, side: number): Point => { const c = Math.cos(angle), n = Math.sin(angle), u = FAR.centre + out; return { x: u * n + side * c, z: u * c - side * n }; };
+    const near = (out: number, side: number, off: number) => spot(out + range(q, -off, off), side + range(q, -off, off));
+    const station: Station = { land, angle, at: at(angle, FAR.station), lair: at(angle, FAR.lair), centre: at(angle, FAR.centre), gate: at(angle, FAR.gate) };
+    stations.push(station);
+    for (const [side, out, w] of [[-9, -3, 4.4], [9, -3, 4.4], [9, 7, 3.6]] as const) add(spot(FAR.station - FAR.centre + out, side), w, w - 0.4, 2.6, 'hut', land.leaf[0], land.id);
+    const first = camps.length;
+    ([[-62, -45], [-62, 45], [-32, -28], [-32, 28], [-20, -66], [-20, 66], [2, 0], [8, -41], [8, 41], [32, -70], [32, 70], [66, -43], [66, 43]] as const).forEach(([out, side], i) => {
+      const p = near(out, side, 5), a = land.mobs[i % 2], b = land.mobs[(i + 1) % 2], brute = land.mobs[2];
+      // Where the second sort is the heavy one, never more than two of those together.
+      const kinds: MobKind[] = brute ? (i % 3 === 2 || i > 8 ? [a, a, b, brute] : [a, a, b]) : i > 5 ? [land.mobs[0], land.mobs[0], land.mobs[1], land.mobs[1]] : [land.mobs[0], land.mobs[0], land.mobs[1]];
+      camps.push({ id: camps.length, land: land.id, x: p.x, z: p.z, kinds });
+    });
+    const mine = camps.slice(first);
+    for (const [out, side] of [[-44, -76], [-44, 76], [50, -66], [50, 66]] as const) chests.push({ ...near(out, side, 4), tier: land.id + 4 });
+    for (const [out, side] of [[-72, 24], [-4, -86], [-4, 86], [40, -48], [40, 48]] as const) lamps.push({ ...near(out, side, 3), land: land.id });
+    const kept = [...chests.slice(-4), ...lamps.slice(-5)], seen: Prop[] = [];
+    for (const [out, side] of [[-24, 15], [22, -20], [27, 23], [-46, -54], [17, 63], [-7, -52]] as const) seen.push({ ...near(out, side, 2), r: 2.6, s: range(q, 0.9, 1.15), land: land.id });
+    sights.push(...seen);
+    const open = (p: Point, room: number) => {
+      const b = bearings(station, p.x, p.z);
+      return Math.abs(b.side) > 4 + room && Math.hypot(p.x - station.at.x, p.z - station.at.z) > WARD + room && Math.hypot(p.x - station.lair.x, p.z - station.lair.z) > 17 + room
+        && !kept.some((k) => Math.hypot(k.x - p.x, k.z - p.z) < 3 + room) && !seen.some((k) => Math.hypot(k.x - p.x, k.z - p.z) < k.r + 2.5 + room);
+    };
+    const anywhere = () => { const a = range(q, 0, Math.PI * 2), d = Math.sqrt(nextRandom(q)) * (FAR.r - 5); return spot(Math.cos(a) * d, Math.sin(a) * d); };
+    const own: Prop[] = [];
+    const grow = (list: Prop[], count: number, r: number, gap: number) => {
+      for (let tries = 0, made = 0; made < count && tries < count * 10; tries++) {
+        const p = anywhere(), size = range(q, 0.8, 1.45);
+        if (!open(p, 1.5) || mine.some((k) => Math.hypot(k.x - p.x, k.z - p.z) < 8) || own.some((t) => Math.hypot(t.x - p.x, t.z - p.z) < gap)) continue;
+        const t = { x: p.x, z: p.z, r: r * size, s: size, land: land.id }; list.push(t); own.push(t); made++;
+      }
+    };
+    grow(trees, { maple: 170, palm: 90, crag: 120, pipe: 100, crystal: 110 }[land.tree as 'maple'] ?? 100, 0.6, 3.4);
+    grow(rocks, land.tree === 'crag' ? 70 : 40, 0.9, 3.4);
+    land.nodes.forEach((kind, i) => {
+      const from = nodes.length;
+      for (let tries = 0, made = 0; made < (i === 0 ? 30 : 9) && tries < 600; tries++) {
+        const p = anywhere();
+        if (!open(p, 0) || own.some((t) => Math.abs(t.x - p.x) < 2 && Math.abs(t.z - p.z) < 2) || nodes.slice(from - 60 > 0 ? from - 60 : 0).some((o) => Math.abs(o.x - p.x) < 3 && Math.abs(o.z - p.z) < 3)) continue;
+        nodes.push({ kind, x: p.x, z: p.z }); made++;
+      }
+    });
+    // Mountains all the way round, but for the way in.
+    for (let i = 0; i < 74; i++) {
+      const a = (i / 74) * Math.PI * 2, d = FAR.r + 6 + range(q, 0, 7), size = range(q, 1.4, 2.3), p = { ...spot(Math.cos(a) * d, Math.sin(a) * d), r: 4 * size, s: size };
+      const b = bearings(station, p.x, p.z);
+      if (!(b.out < FAR.centre && Math.abs(b.side) < FAR.pass + p.r)) peaks.push(p);
+    }
+  }
+
   // Nothing grows, lies or camps in the water. Whatever landed there moves to the bank, keeping its number.
   for (const t of [...trees, ...rocks]) dryOut(river, t, t.r + 0.5);
   for (const p of nodes) dryOut(river, p, 1);
@@ -248,7 +337,7 @@ export function makeMap(seed: string): GameMap {
 
   // Looking up what is solid nearby must be quick, with this much of it.
   const CELL = 8, grid = new Map<number, Prop[]>(), key = (i: number, j: number) => i * 1000 + j;
-  for (const list of [trees, rocks, peaks]) for (const t of list) {
+  for (const list of [trees, rocks, peaks, sights]) for (const t of list) {
     const reach = t.r + 1.5;
     for (let i = Math.floor((t.x - reach) / CELL); i <= Math.floor((t.x + reach) / CELL); i++) for (let j = Math.floor((t.z - reach) / CELL); j <= Math.floor((t.z + reach) / CELL); j++) {
       const k = key(i, j); const cell = grid.get(k); if (cell) cell.push(t); else grid.set(k, [t]);
@@ -256,7 +345,7 @@ export function makeMap(seed: string): GameMap {
   }
   const none: Prop[] = [];
 
-  m = { places, buildings, trees, rocks, peaks, river, fields, nodes, stations, camps, chests, near: (x, z) => grid.get(key(Math.floor(x / CELL), Math.floor(z / CELL))) ?? none };
+  m = { places, buildings, trees, rocks, peaks, river, fields, nodes, stations, camps, chests, lamps, sights, near: (x, z) => grid.get(key(Math.floor(x / CELL), Math.floor(z / CELL))) ?? none };
   cache.set(seed, m);
   if (cache.size > 24) cache.delete(cache.keys().next().value!);
   return m;
@@ -308,14 +397,20 @@ export function makeVillager(s: { rng: number }, m: GameMap, id: string, name: s
   return a;
 }
 
-/** The people at the waystations. The same three stories in each land, with names from the seed. */
-export function makeStationFolk(seed: string, taken: Set<string>): Actor[] {
-  const m = makeMap(seed), s = { rng: hashSeed(seed + ':stations') }, out: Actor[] = [];
+/** The people of the far lands have names of their own, so the lists above can stay as they were. */
+const FAR_SHE = ['Aubrin', 'Calla', 'Delphine', 'Ismay', 'Keziah', 'Liesl', 'Marrow', 'Nerys', 'Oona', 'Perpetua', 'Sable', 'Thea', 'Ursa', 'Willa', 'Zinnia'];
+const FAR_HE = ['Alaric', 'Barnaby', 'Corvin', 'Dov', 'Emeric', 'Faolan', 'Gideon', 'Halvard', 'Ingmar', 'Jasper', 'Lorcan', 'Magnus', 'Orrin', 'Percival', 'Tobiah'];
+
+/** The people at the waystations, near or far. The same three stories in each land, with names from the seed. */
+export function makeStationFolk(seed: string, taken: Set<string>, far = false): Actor[] {
+  const m = makeMap(seed), s = { rng: hashSeed(seed + (far ? ':farfolk' : ':stations')) }, out: Actor[] = [];
   TALES.forEach((t, story) => {
-    if (t.land === undefined) return;
-    const st = m.stations[t.land], name = freshName(s, taken, t.g); taken.add(name);
-    const k = out.filter((a) => a.land === t.land).length;
-    const bearing = st.angle + [-0.042, 0.042, 0.012][k % 3], r = [123.5, 123.5, 133][k % 3];
+    if (t.land === undefined || !!m.stations[t.land].land.far !== far) return;
+    const st = m.stations[t.land];
+    const name = far ? pick(s, (t.g === 'f' ? FAR_SHE : FAR_HE).filter((n) => !taken.has(n))) : freshName(s, taken, t.g);
+    taken.add(name);
+    const k = out.filter((a) => a.land === t.land).length, home = Math.hypot(st.at.x, st.at.z);
+    const bearing = st.angle + ([-0.042, 0.042, 0.012][k % 3] * 128) / home, r = home + [-4.5, -4.5, 5][k % 3];
     const spot = { x: Math.sin(bearing) * r, z: Math.cos(bearing) * r };
     const a = makeActor(`folk${story}`, name, 'villager', 'village', spot, 200);
     a.job = t.job; a.story = story; a.land = t.land;

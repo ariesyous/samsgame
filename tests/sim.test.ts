@@ -5,7 +5,7 @@ import { CHAPTERS, favoursDone } from '../src/sim/rpg';
 import { parse, serialize } from '../src/sim/save';
 import { byId, Btn, DAY, living, NO_INPUT, TICK, type World } from '../src/sim/types';
 import { addPlayer, advanceTime, createWorld, move, step } from '../src/sim/world';
-import { bot } from './bot';
+import { bot, forget } from './bot';
 
 const SEEDS = Array.from({ length: 40 }, (_, i) => cleanSeed(`T${String(i).padStart(4, '0').replace(/[01]/g, 'A')}`));
 /** Whole days pass, raids and all. */
@@ -37,7 +37,7 @@ describe('seeds', () => {
       expect(ai).toHaveLength(4);
       for (const a of ai) expect(a.persona!.backstory.length).toBeGreaterThan(30);
       expect(living(w)).toHaveLength(12);
-      expect(w.actors.filter((a) => a.land !== undefined)).toHaveLength(15);
+      expect(w.actors.filter((a) => a.land !== undefined)).toHaveLength(30);
     }
   });
 });
@@ -79,7 +79,7 @@ describe('playing', () => {
         if (now !== was) { was = now; console.log(seed, now, 'day', w.time.toFixed(1), 'level', p.level, 'hp', p.max, 'weapon', p.gear.weapon?.tier, 'armour', p.gear.armour?.tier, 'potions', p.potions, 'coin', p.coin, 's', ((Date.now() - t0) / 1000).toFixed(0)); }
       }
       expect({ seed, chapter: w.chapter, step: w.step }).toEqual({ seed, chapter: CHAPTERS.length + 1, step: 0 });
-      expect(favoursDone(w)).toBeGreaterThanOrEqual(18); expect(w.ways).toHaveLength(6); sound(w);
+      expect(favoursDone(w)).toBeGreaterThanOrEqual(18); expect(w.ways).toHaveLength(11); sound(w);
     }
   }, 400000);
   it('brings a fallen player back with a penalty', () => {
@@ -99,10 +99,10 @@ describe('playing', () => {
   it('saves and loads without loss, and refuses junk', () => {
     const w = createWorld(SEEDS[4]); addPlayer(w, 0, 'Ash');
     for (let n = 0; n < 1200; n++) step(w, { 0: bot(w, n) });
-    const back = parse(serialize(w))!;
+    const back = parse(serialize(w))!; forget(w);
     for (let n = 1200; n < 1800; n++) { step(w, { 0: bot(w, n) }); step(back, { 0: bot(back, n) }); }
     expect(serialize(back)).toBe(serialize(w));
-    expect(parse('{"v":2}')).toBeNull(); expect(parse(serialize(w).replace('"v":3', '"v":1'))).toBeNull(); expect(parse('nonsense')).toBeNull();
+    expect(parse('{"v":2}')).toBeNull(); expect(parse(serialize(w).replace('"v":4', '"v":1'))).toBeNull(); expect(parse('nonsense')).toBeNull();
   });
 });
 

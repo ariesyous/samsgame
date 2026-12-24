@@ -10,6 +10,13 @@ const cross = (a: V, b: V): V => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] 
 const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const unit = (a: V): V => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 
+/** The same roll every time for the same number. For scenery, where nothing depends on it. */
+export const rand = (n: number) => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
+/** The corners of a circle on the ground, more or less round. */
+export function ring(r: number, n: number, cx = 0, cz = 0, wobble = 0): [number, number][] {
+  return Array.from({ length: n }, (_, i) => { const a = (i / n) * Math.PI * 2, d = r * (1 + (rand(i + r) - 0.5) * wobble); return [cx + Math.sin(a) * d, cz + Math.cos(a) * d]; });
+}
+
 /**
  * Collects flat-shaded convex shapes into one mesh. Each shape also gets an inside-out, slightly
  * larger black copy, which reads as an ink outline without a second draw call.

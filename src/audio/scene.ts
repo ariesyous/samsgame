@@ -13,6 +13,9 @@ export interface Scene {
 const LAND = {
   thorn: ['music-thorn', 'amb-thorn'], mire: ['music-mire', 'amb-mire'], frost: ['music-frost', 'amb-frost'],
   cinder: ['music-cinder', 'amb-cinder'], barrow: ['music-barrow', 'amb-barrow'],
+  // The far lands carry on the tune of the land in front of them, under a different sky.
+  gold: ['music-thorn', 'amb-day'], glass: ['music-mire', 'amb-mire'], storm: ['music-frost', 'amb-frost'],
+  brass: ['music-cinder', 'amb-cinder'], star: ['music-barrow', 'amb-night'],
 } as const satisfies Record<string, readonly [Name, Name]>;
 
 export const TITLE: Scene = { music: 'music-title', amb: 'amb-day', fire: 0 };
@@ -28,9 +31,10 @@ export function sceneFor(w: World, me: Point, fighting: boolean): Scene {
 
 /** What a falling creature sounds like. */
 export function deathOf(kind: Kind): Name {
-  if (kind === 'hollow' || kind === 'revenant' || kind === 'shade') return 'die-bones';
-  if (isBoss(kind) || kind === 'yeti') return 'die-big';
-  if (kind === 'wolf' || kind === 'dire' || kind === 'boar' || kind === 'frostwolf') return 'die-beast';
-  if (kind === 'bandit' || kind === 'archer' || kind === 'villager') return 'die-man';
+  const one = (...list: Kind[]) => list.includes(kind);
+  if (one('hollow', 'revenant', 'shade', 'drowned', 'sentry', 'wasp', 'seer')) return 'die-bones';
+  if (isBoss(kind) || one('yeti', 'golem', 'titan')) return 'die-big';
+  if (one('wolf', 'dire', 'boar', 'frostwolf', 'stag', 'lion', 'harpy')) return 'die-beast';
+  if (one('bandit', 'archer', 'villager', 'siren')) return 'die-man';
   return 'die-crawler';
 }

@@ -2,9 +2,11 @@
  * The one gate for anything that does not come from the simulation itself: what a model suggests and what a player
  * picks in a conversation. Nothing here trusts its input, so bad or hostile text can do no more than be ignored.
  */
+import { startDeep } from './deep';
 import { makeMap } from './gen';
 import { emit, feel, nameOf, note, openQuests, playerKey, remember, validIdea, validPlan } from './life';
-import { acceptQuest, brew, build, buy, buyDraught, craft, deliverBounty, dropBounty, equip, handIn, salvage, salvageJunk, sell, takeBounty, takePerk, taleOf, temper } from './rpg';
+import { acceptQuest, brew, build, buy, buyDraught, craft, deliverBounty, dropBounty, equip, handIn, reforge, salvage, salvageJunk, sell, takeBounty, takePerk, taleOf, temper } from './rpg';
+import { LANDS } from './lands';
 import { LANDS_NEWS, NEWCOMER_LINES } from './stories';
 import { byId, clamp, dist, type Player, type Point, QUEST_KINDS, type QuestKind, SLOTS, type Slot, type Verb, WEAPON_TYPES, type WeaponType, type World } from './types';
 import { ringBell, travel } from './world';
@@ -75,7 +77,7 @@ export const atTrader = (w: World, p: Point) => beside(w, p, 'trader');
 export const atBoard = (w: World, p: Point) => within(p, { x: 0, z: 0 }) || makeMap(w.seed).stations.some((s) => within(p, s.at, 14));
 
 /** Everything a player can do from a panel. A friend's game sends these too, so none of it is taken on trust. */
-export const COMMANDS = ['greet', 'provoke', 'accept', 'hand', 'craft', 'brew', 'build', 'perk', 'bell', 'equip', 'salvage', 'junk', 'sell', 'temper', 'buy', 'draught', 'travel', 'focus', 'take', 'drop', 'deliver'] as const;
+export const COMMANDS = ['greet', 'provoke', 'accept', 'hand', 'craft', 'brew', 'build', 'perk', 'bell', 'equip', 'salvage', 'junk', 'sell', 'temper', 'buy', 'draught', 'travel', 'focus', 'take', 'drop', 'deliver', 'reforge', 'deep'] as const;
 export interface Command { c: (typeof COMMANDS)[number]; id: string }
 
 export function command(w: World, p: Player, raw: unknown) {
@@ -94,6 +96,8 @@ export function command(w: World, p: Player, raw: unknown) {
   if (c === 'junk') return salvageJunk(w, p);
   if (c === 'sell') { if (trader()) sell(w, p, Number(id)); return; }
   if (c === 'temper') { if (smith()) temper(w, p, Number(id)); return; }
+  if (c === 'reforge') { if (smith()) reforge(w, p, Number(id)); return; }
+  if (c === 'deep') { startDeep(w, p, Number(id)); return; }
   if (c === 'buy') { if (trader()) buy(w, p, Number(id)); return; }
   if (c === 'draught') { if (trader()) buyDraught(w, p); return; }
   if (c === 'travel') { travel(w, p, id); return; }
@@ -140,7 +144,10 @@ export function smalltalk(w: World, p: Player, id: string, turn = 0, extra: stri
   else lines.push(NEWCOMER_LINES[hashId(a.id) % NEWCOMER_LINES.length]);
   const q = openQuests(w).find((x) => x.giver === a.id);
   if (q) lines.push(`Please, ${q.brief.charAt(0).toLowerCase()}${q.brief.slice(1)}`);
-  if (tale) lines.push(w.chapter >= 4 && a.land === undefined ? LANDS_NEWS[clamp(w.chapter, 4, 9) - 4] : tale.news[clamp(w.chapter, 1, 4) - 1]);
+  if (tale && a.land !== undefined) {
+    // Those at a waystation speak of what lives at the end of their land, until it no longer does.
+    if (w.slain[LANDS[a.land].boss] !== undefined) lines.push(tale.news[3]);
+  } else if (tale) lines.push(w.chapter >= 4 ? LANDS_NEWS[clamp(w.chapter - 4, 0, LANDS_NEWS.length - 1)] : tale.news[clamp(w.chapter, 1, 4) - 1]);
   const { food, safety, morale } = w.village;
   if (food < 30) lines.push('The store is nearly bare. I am trying not to think about winter.');
   if (safety < 35) lines.push('I bar my door at night now. Those raiders get bolder.');

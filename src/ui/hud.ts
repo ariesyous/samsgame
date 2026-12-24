@@ -4,19 +4,20 @@ import { MODELS, prefs, remembered, spend } from '../ai/openrouter';
 import type { Input } from '../input/input';
 import type { View } from '../render/view';
 import { FOES } from '../sim/foes';
+import { doorSpot, TWIST_TEXT, WAVES } from '../sim/deep';
 import { openQuests, playerKey } from '../sim/life';
 import { LANDS } from '../sim/lands';
 import { atTrader, type Command } from '../sim/orders';
 import {
-  canPay, CHAPTERS, costText, currentStep, favoursDone, maxPotions, PERKS, POTION_COST, questOf, stepNote, taleOf, taskText, WORKS, xpNeeded,
+  canPay, CHAPTERS, costText, currentStep, favoursDone, ideas, lampsLit, maxPotions, PASSES, passesOpen, PERKS, POTION_COST, questOf, stepNote, taleOf, taskText, WORKS, xpNeeded,
 } from '../sim/rpg';
 import { forgeCost } from '../sim/items';
 import { SKILLS } from '../sim/stats';
-import { byId, type Ev, hour, isBoss, living, type Player, type World } from '../sim/types';
+import { byId, type Ev, hour, isBoss, type Kind, living, type Player, type Res, type World } from '../sim/types';
 import { canTravel, hostileToPlayer, markOf, useTarget, waystones } from '../sim/world';
-import { makeMap } from '../sim/gen';
-import { drawMini, drawWorld, stoneAt } from './map';
-import { bagHtml, bagLine, boardHtml, esc, forgeHtml, noPicks, type Picks, shopHtml } from './panels';
+import { landAt, makeMap } from '../sim/gen';
+import { drawMini, drawWorld, lensFor, stoneAt } from './map';
+import { bagHtml, bagLine, belowHtml, boardHtml, esc, forgeHtml, noPicks, type Picks, shopHtml } from './panels';
 
 export { esc };
 
@@ -49,8 +50,14 @@ const mood = (v: number) => (v > 50 ? 'Devoted to you' : v > 20 ? 'Friendly' : v
 const part = (h: number) => (h < 0.12 ? 'Dawn' : h < 0.45 ? 'Day' : h < 0.68 ? 'Evening' : 'Night');
 const meter = (label: string, v: number) => `<div class="meter ${v < 25 ? 'low' : ''}"><span>${label}</span><i><b style="width:${Math.round(v)}%"></b></i><em>${Math.round(v)}</em></div>`;
 
+/** How far over a creature's feet its name floats, where it is not the height of a person. */
+const TALL: Partial<Record<Kind, number>> = {
+  wolf: 1.8, spider: 1.8, imp: 1.9, dire: 2.2, boar: 2.2, frostwolf: 2.2, yeti: 4,
+  stag: 3.9, lion: 2.9, crab: 2, siren: 2.9, drowned: 2.9, harpy: 2.9, golem: 3.6, wasp: 2.7, sentry: 3.3, voidling: 2, seer: 3.8, titan: 4.6,
+};
+const VALLEY_RES: Res[] = ['wood', 'stone', 'iron', 'herb', 'pelt', 'shard'];
 type Tab = 'quests' | 'people' | 'chronicle' | 'village';
-export type Panel = '' | 'title' | 'menu' | 'journal' | 'talk' | 'wait' | 'forge' | 'hearth' | 'perk' | 'intro' | 'bag' | 'shop' | 'map';
+export type Panel = '' | 'title' | 'menu' | 'journal' | 'talk' | 'wait' | 'forge' | 'hearth' | 'perk' | 'intro' | 'bag' | 'shop' | 'map' | 'below';
 
 export class Hud {
   private q: Record<string, HTMLElement> = {};
@@ -61,6 +68,8 @@ export class Hud {
   private picks: Picks = noPicks();
   /** The waystone picked out on the big map. */
   private stone = '';
+  /** The big map shows what is near you, or everything. */
+  private closeUp = false;
   private hearthTab: 'works' | 'board' = 'works';
   /** A panel that redraws itself when what it shows changes. */
   private live: { html: () => string; bind: () => void; was: string } | null = null;
@@ -74,7 +83,7 @@ export class Hud {
     root.innerHTML = `
       <div class="hud" hidden>
         <div class="labels" data-q="labels"></div><div class="floats" data-q="floats"></div>
-        <div class="left"><div class="me"><div class="hp"><b data-q="hp"></b><span data-q="hpText"></span></div><div class="xp"><b data-q="xp"></b></div><div class="purse" data-q="purse"></div><div class="bagline" data-q="bagline"></div></div>
+        <div class="left"><div class="me"><div class="hp"><b data-q="hp"></b><i data-q="shield"></i><span data-q="hpText"></span></div><div class="xp"><b data-q="xp"></b></div><div class="purse" data-q="purse"></div><div class="bagline" data-q="bagline"></div></div>
         <div class="jobs" data-q="jobs"></div></div>
         <div class="corner"><canvas data-q="map" width="128" height="128" title="Open the map (M)"></canvas><div class="clock" data-q="clock"></div><div class="ledger" data-q="ledger"></div>
           <div class="tools"><button data-q="mapBtn">Map</button><button data-q="bagBtn">Bag</button><button data-q="journalBtn">Quests</button><button data-q="menuBtn">Menu</button></div></div>
@@ -87,7 +96,7 @@ export class Hud {
         <div class="prompt" data-q="prompt"></div>
         <div class="touch"><div class="zone" data-q="zone"></div><div class="zone look" data-q="look"></div><div class="stick" data-q="stick"><i></i></div>
           <button class="pad hit" data-btn="Attack">Hit</button><button class="pad dodge" data-btn="Dodge">Dodge</button><button class="pad use" data-btn="Use" data-q="useBtn">Use</button><button class="pad drink" data-btn="Potion" data-q="drinkBtn">Drink</button>
-          <button class="pad skill s0" data-btn="Skill1" data-q="s0"></button><button class="pad skill s1" data-btn="Skill2" data-q="s1"></button><button class="pad skill s2" data-btn="Skill3" data-q="s2"></button></div>
+          <button class="pad skill s0" data-btn="Skill1" data-q="s0"></button><button class="pad skill s1" data-btn="Skill2" data-q="s1"></button><button class="pad skill s2" data-btn="Skill3" data-q="s2"></button><button class="pad skill s3" data-btn="Skill4" data-q="s3"></button><button class="pad skill s4" data-btn="Skill5" data-q="s4"></button></div>
       </div>
       <div class="screen" hidden></div>
       <div class="turn">Turn your phone sideways</div>`;
@@ -144,7 +153,7 @@ export class Hud {
     this.on('[data-item]', (el) => { this.picks.item = Number(el.dataset.item); this.refresh(); });
     this.on('[data-set]', (el) => {
       const [key, v] = el.dataset.set!.split(':');
-      Object.assign(this.picks, { [key]: key === 'tier' ? Number(v) : v }); this.refresh();
+      Object.assign(this.picks, { [key]: key === 'tier' || key === 'depth' ? Number(v) : v }); this.refresh();
     });
     this.on('[data-a=close]', () => this.app.resume());
   }
@@ -163,8 +172,9 @@ export class Hud {
       if (!mine && !hurt && !(e.k === 'gather' && e.slot === slot)) continue;
       const at = this.app.view.screen(e.x + (Math.random() - 0.5), 2.2, e.z); if (!at) continue;
       const n = document.createElement('b');
-      n.className = hurt ? 'hurt' : e.k === 'gather' ? 'got' : e.crit ? 'crit' : '';
-      n.textContent = e.k === 'gather' ? e.text! : `${e.n}${e.crit ? '!' : ''}`;
+      const warded = hurt && !e.n;
+      n.className = warded ? 'ward' : hurt ? 'hurt' : e.k === 'gather' ? 'got' : e.crit ? 'crit' : '';
+      n.textContent = e.k === 'gather' ? e.text! : warded ? 'Warded' : `${e.n}${e.crit ? '!' : ''}`;
       n.style.left = at.x + 'px'; n.style.top = at.y + 'px';
       this.q.floats.append(n);
       while (this.q.floats.children.length > 24) this.q.floats.firstElementChild!.remove();
@@ -184,7 +194,7 @@ export class Hud {
     this.panel('title', `<div class="card title">
       <h1>Emberwick</h1><p class="sub">Arm yourself, protect the village and put an end to what stirs beneath it. Its people live and die whether you watch or not.</p>
       ${note ? `<p class="warn">${esc(note)}</p>` : ''}
-      ${saved ? `<button class="big" data-a="continue">Continue <small>${esc(saved.seed)} · day ${Math.floor(saved.time) + 1} · level ${saved.players[0]?.level ?? 1} · ${saved.chapter > CHAPTERS.length ? 'at peace' : `chapter ${saved.chapter}`}</small></button>` : ''}
+      ${saved ? `<button class="big" data-a="continue">Continue <small>${esc(saved.seed)} · day ${Math.floor(saved.time) + 1} · level ${saved.players[0]?.level ?? 1} · ${saved.chapter > CHAPTERS.length ? 'wide open' : `chapter ${saved.chapter}`}</small></button>` : ''}
       <div class="row"><input name="seed" maxlength="10" value="${esc(seed)}" aria-label="World seed" spellcheck="false"><button data-a="new" class="${saved ? '' : 'go'}">New world</button></div>
       <div class="row"><input name="code" maxlength="5" placeholder="Code" aria-label="Friend's room code" spellcheck="false"><input name="who" maxlength="14" value="${esc(this.app.name())}" aria-label="Your name"><button data-a="join">Join friend</button></div>
       <div class="row small"><button data-a="quality">Graphics: ${this.app.view.high ? 'High' : 'Low'}</button><button data-a="ai">${this.app.signedIn() ? 'AI: on' : 'AI folk (optional)'}</button><button data-a="load">Load save file</button></div>
@@ -212,7 +222,7 @@ export class Hud {
 
   private controls() {
     return this.app.input.device === 'touch' ? '<p class="hint">Left thumb moves. Drag on the right to look. Tap a foe to mark it. Hit fights and gathers. Use talks, picks up and opens. Drink heals. Tap the little map for the big one.</p>'
-      : `<p class="hint">WASD move · drag with the mouse or use the arrows to look · scroll to zoom · click or J fight and gather · click a foe to mark it · Space dodge · E talk or use · Q drink · 1 2 3 skills · M map · B bag · Tab quests · Esc menu${this.app.input.lockMouse ? ' and frees the mouse' : ''}</p>`;
+      : `<p class="hint">WASD move · drag with the mouse or use the arrows to look · scroll to zoom · click or J fight and gather · click a foe to mark it · Space dodge · E talk or use · Q drink · 1 to 5 skills · M map · B bag · Tab quests · Esc menu${this.app.input.lockMouse ? ' and frees the mouse' : ''}</p>`;
   }
 
   /** The first thing a new arrival sees: what this is about, and what to do. */
@@ -227,11 +237,12 @@ export class Hud {
   }
 
   /** Shown once to a hero from before the world grew. */
-  news() {
+  news(w: World) {
+    const level = w.players[0]?.level ?? 1, skills = SKILLS.slice(3).map((s) => `<b>${esc(s.name)}</b> (${level >= s.level ? 'yours now' : `level ${s.level}`})`).join(' and ');
     this.panel('intro', `<div class="card"><h2>The world has grown</h2>
-      <p>Five new lands lie beyond the valley, with five more chapters, new monsters and new bosses. Your hero, your village and your gear came with you.</p>
-      <p>New: gear you can see on your hero, a <b>bag</b> (B) to sort it, three skills, waystones to travel by, and a bounty board at the hearth.</p>
-      <p>Press <b>M</b> or tap the little map to see the whole world. It never ends: there is always something out there.</p>
+      <p>${passesOpen(w) ? '<b>The mountains have let go.</b> Behind each of the old lairs a pass now stands open, with a far country beyond it.' : `Behind each of the five lands lies another, further out. The passes to them open at chapter ${PASSES}.`} That is five new lands and five new chapters, with their own monsters, bosses, people and gear. Everything you had came with you.</p>
+      <p>${w.chapter >= 4 ? '<b>The door in the ruins is open.</b> Go down as deep as you dare. It has no bottom.' : 'The sealed door in the ruins opens at chapter 4, on stairs with no bottom.'}</p>
+      <p>Two new skills: ${skills}. Smiths can now draw new bonuses for your gear, and old lamps in the far lands make everyone stronger when lit.</p>
       ${this.controls()}<button class="big" data-a="go">Onward</button></div>`);
     this.on('[data-a=go]', () => this.app.resume());
   }
@@ -312,7 +323,9 @@ export class Hud {
     if (tab === 'quests') {
       const c = CHAPTERS[w.chapter - 1];
       body = c ? `<li><b>Chapter ${w.chapter}: ${esc(c.name)}</b><small>${esc(c.intro)}</small></li>` + c.steps.map((s, i) => `<li class="${i < w.step ? 'done' : i === w.step ? 'now' : 'next'}">${i < w.step ? '✓' : i === w.step ? '➤' : '·'} <b>${esc(s.title)}</b>${i === w.step ? `<small>${esc(s.hint)}</small>` : ''}</li>`).join('')
-        : '<li class="good"><b>The world is at peace, and wide open.</b><small>Bounties are still posted, the old things send echoes back, and folk still need hands. Stay as long as you like.</small></li>';
+        : '<li class="good"><b>The stars are out, and the world is wide open.</b><small>There is always something further down, further out or not yet lit.</small></li>';
+      const out = ideas(w, me);
+      if (out.length) body += '<li class="head">Also out there</li>' + out.map((i) => `<li><b>${esc(i.title)}</b><small>${esc(i.hint)}</small></li>`).join('');
       const yours = folk.map((a) => ({ a, q: questOf(w, a, me) })).filter((x) => x.q && x.q.state !== 'offer');
       const offers = folk.filter((a) => questOf(w, a, me)?.state === 'offer');
       const taken = w.bounties.filter((b) => b.taken);
@@ -344,6 +357,12 @@ export class Hud {
     this.mine('shop', shopHtml, () => { this.wire(); this.on('[data-a=bag]', () => this.bag()); });
   }
 
+  /** The door under the ruins. */
+  below() {
+    this.picks.depth = 0;
+    this.mine('below', (w, me) => belowHtml(w, me, this.picks), () => { this.wire(); this.on('[data-a=down]', (el) => { this.app.resume(); this.app.command('deep', el.dataset.depth!); }); });
+  }
+
   hearth(tab: 'works' | 'board' = this.hearthTab) {
     this.hearthTab = tab;
     this.mine('hearth', (w, me) => {
@@ -351,7 +370,8 @@ export class Hud {
       const tabs = `<div class="row tabs"><button data-h="works" class="${tab === 'works' ? 'on' : ''}">Village works</button><button data-h="board" class="${tab === 'board' ? 'on' : ''}">Bounties</button><button data-a="close">Done</button></div>`;
       const ring = bell ? (w.wave ? `<p class="warn">The long night is here: wave ${w.wave}.</p>` : '<p>When the bell rings, the dead will come for the village in waves. Build and drink first.</p><button class="big" data-a="bell">Ring the bell</button>') : '';
       if (tab === 'board') return `<div class="card">${tabs}${boardHtml(w, me)}</div>`;
-      const works = Object.entries(WORKS).filter(([, k]) => k.from <= w.chapter).map(([id, k]) => {
+      // What is still to be raised comes first.
+      const works = Object.entries(WORKS).filter(([, k]) => k.from <= w.chapter).sort(([a], [b]) => Number(w.built.includes(a)) - Number(w.built.includes(b))).map(([id, k]) => {
         const done = w.built.includes(id);
         return `<div class="craft"><p><b>${esc(k.name)}</b>${done ? ' <mark class="q">built</mark>' : ''}<br><small>${esc(k.text)}${done ? '' : `<br>${esc(costText(k.cost, me.mats))}`}</small></p>${done ? '' : `<button data-cmd="build" data-id="${id}" ${canPay(me, k.cost) ? '' : 'disabled'}>Build</button>`}</div>`;
       }).join('');
@@ -373,24 +393,27 @@ export class Hud {
     const me = this.app.me(); if (!me) return;
     this.stone = '';
     this.mine('map', (w, p) => {
-      const free = canTravel(w, p), stones = waystones(makeMap(w.seed));
+      const free = canTravel(w, p), open = passesOpen(w), stones = waystones(makeMap(w.seed)).filter((s) => open || !LANDS.some((l) => l.far && l.key === s.key));
       const list = stones.map((s) => w.ways.includes(s.key)
         ? `<button data-stone="${s.key}" class="${this.stone === s.key ? 'on' : ''}">✦ ${esc(s.name)}</button>`
         : `<button disabled>✧ ${esc(s.name)}</button>`).join('');
       const to = stones.find((s) => s.key === this.stone && w.ways.includes(s.key));
       return `<div class="card map"><div class="row head"><h2>The world</h2><button data-a="close">Close</button></div>
         <div class="mapwrap"><canvas width="900" height="900"></canvas>
-          <div class="side"><p class="hint">Waystones. Walk up to one to wake it, then travel there from anywhere.</p>${list}
+          <div class="side">${open ? `<button data-a="closer">${this.closeUp ? 'See the whole world' : 'See what is near'}</button>` : ''}<p class="hint">Waystones. Walk up to one to wake it, then travel there from anywhere.</p><div class="stones">${list}</div>
             ${to ? `<button data-a="travel" class="go" ${free ? '' : 'disabled'}>${free ? `Travel to ${esc(to.name)}` : 'Not while you are under attack'}</button>` : ''}
-            <p class="hint key"><i style="background:#f6bf26"></i>next step <i style="background:#4fe0ff"></i>favour <i style="background:#ff8a3a"></i>bounty <i style="background:#ff4a3a"></i>boss <i style="background:#e070e0"></i>your pack</p></div></div></div>`;
+            <p class="hint key"><i style="background:#f6bf26"></i>next step <i style="background:#4fe0ff"></i>favour <i style="background:#ff8a3a"></i>bounty <i style="background:#ff4a3a"></i>boss ${open ? '<i style="background:#ffe27a"></i>lamp ' : ''}<i style="background:#e070e0"></i>your pack</p></div></div></div>`;
     }, () => {
       this.on('[data-a=close]', () => this.app.resume());
+      this.on('[data-a=closer]', () => { this.closeUp = !this.closeUp; this.refresh(); this.paint(); });
       this.on('[data-stone]', (el) => { this.stone = el.dataset.stone!; this.refresh(); });
       this.on('[data-a=travel]', () => { const to = this.stone; this.app.resume(); this.app.command('travel', to); });
       const canvas = this.screen.querySelector<HTMLCanvasElement>('canvas')!;
       canvas.onclick = (e) => {
-        const w = this.app.world(); if (!w) return;
-        const r = canvas.getBoundingClientRect(), key = stoneAt(w.seed, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+        const w = this.app.world(), p = this.app.me(); if (!w || !p) return;
+        // The picture is square and sits in the middle of its frame, whatever shape that is.
+        const r = canvas.getBoundingClientRect(), side = Math.min(r.width, r.height), part = (at: number, from: number, all: number) => (at - from - (all - side) / 2) / side;
+        const key = stoneAt(w.seed, part(e.clientX, r.left, r.width), part(e.clientY, r.top, r.height), lensFor(w, p, this.closeUp));
         if (key && w.ways.includes(key)) { this.stone = key; this.refresh(); this.paint(); }
       };
       this.paint();
@@ -398,7 +421,7 @@ export class Hud {
   }
   private paint() {
     const w = this.app.world(), me = this.app.me(), canvas = this.screen.querySelector<HTMLCanvasElement>('.card.map canvas');
-    if (w && me && canvas) drawWorld(canvas, w, me, this.stone);
+    if (w && me && canvas) drawWorld(canvas, w, me, this.stone, this.closeUp);
   }
 
   /* ───────── levelling ───────── */
@@ -465,12 +488,12 @@ export class Hud {
   update(w: World, dt: number) {
     const me = this.app.me(); if (!me) return;
     this.q.hp.style.width = `${(me.hp / me.max) * 100}%`;
+    this.q.shield.style.width = `${Math.min(100, (Math.max(0, me.shield) / me.max) * 100)}%`;
     this.set('hpText', `${Math.ceil(me.hp)} / ${me.max}`);
     this.q.xp.style.width = `${(me.xp / xpNeeded(me.level)) * 100}%`;
     this.set('purse', `Level ${me.level} · ${me.coin} coin · ${me.potions} draught${me.potions === 1 ? '' : 's'}${me.weakT > 0 ? ' · <em>weakened</em>' : ''}`);
-    this.set('bagline', bagLine(me.mats));
     const u = useTarget(w, me);
-    this.set('useBtn', u ? (u.kind === 'talk' ? 'Talk' : u.kind === 'revive' ? 'Revive' : u.kind === 'forge' ? 'Forge' : u.kind === 'hearth' ? 'Build' : u.kind === 'board' ? 'Board' : u.kind === 'chest' ? 'Open' : 'Take') : 'Use');
+    this.set('useBtn', u ? (u.kind === 'talk' ? 'Talk' : u.kind === 'revive' ? 'Revive' : u.kind === 'forge' ? 'Forge' : u.kind === 'hearth' ? 'Build' : u.kind === 'board' ? 'Board' : u.kind === 'chest' ? 'Open' : u.kind === 'lamp' ? 'Light' : u.kind === 'door' ? 'Below' : 'Take') : 'Use');
     this.q.useBtn.classList.toggle('ready', !!u);
     this.set('drinkBtn', `Drink ${me.potions}`);
     this.q.drinkBtn.classList.toggle('ready', me.potions > 0 && me.hp < me.max * 0.5);
@@ -491,6 +514,10 @@ export class Hud {
     this.set('ledger', `<span${low(w.village.food)}>Food ${Math.round(w.village.food)}</span><span${low(w.village.safety)}>Safety ${Math.round(w.village.safety)}</span><span${low(w.village.morale)}>Morale ${Math.round(w.village.morale)}</span>`);
     this.set('clock', `Day ${Math.floor(w.time) + 1} · ${part(hour(w))}`);
     this.set('jobs', this.tracker(w, me));
+    // With so many sorts of thing to carry, show the ones that matter here. The bag has them all.
+    const step = currentStep(w), land = landAt(makeMap(w.seed), me.x, me.z)?.land;
+    const cost = step?.k === 'work' ? WORKS[step.id].cost : step?.k === 'weapon' || step?.k === 'armour' ? forgeCost(step.k, step.tier) : {};
+    this.set('bagline', bagLine(me.mats, new Set<Res>([...(land?.nodes ?? VALLEY_RES), ...(Object.keys(cost) as Res[])])));
     drawMini(this.q.map as HTMLCanvasElement, w, me);
     if (this.open === 'map') this.paint();
   }
@@ -499,7 +526,9 @@ export class Hud {
     SKILLS.forEach((s, i) => {
       const locked = me.level < s.level, wait = Math.ceil(me.cds[i] ?? 0), text = locked ? `Lv ${s.level}` : wait > 0 ? `${wait}s` : s.short;
       const chip = this.q.skills.children[i] as HTMLElement, pad = this.q['s' + i];
-      for (const el of [chip, pad]) { el.classList.toggle('locked', locked); el.classList.toggle('ready', !locked && wait <= 0); }
+      // Of the ones you have yet to learn, show only the next.
+      const hide = locked && i > 0 && me.level < SKILLS[i - 1].level;
+      for (const el of [chip, pad]) { if (el.hidden !== hide) el.hidden = hide; el.classList.toggle('locked', locked); el.classList.toggle('ready', !locked && wait <= 0); }
       const label = chip.lastElementChild!;
       if (label.textContent !== text) label.textContent = text;
       this.set('s' + i, text);
@@ -516,9 +545,9 @@ export class Hud {
     const [name, sub, bar] = this.q.target.children as unknown as HTMLElement[];
     if (name.textContent !== a.name) name.textContent = a.name;
     const group = a.kind === 'villager' ? (a.side === 'bandit' ? 'Bandit crew' : 'Villager') : a.raid ? 'Raiding party' : foe.group;
-    const text = `Level ${foe.level}${a.elite ? ' · elite' : ''}${a.bounty !== undefined ? ' · bounty' : ''} · ${group}${mates > 1 ? ` · ${mates} of them` : ''}`;
+    const level = a.lvl ?? foe.level, text = `Level ${level}${a.elite ? ' · elite' : ''}${a.bounty !== undefined ? ' · bounty' : ''} · ${group}${mates > 1 ? ` · ${mates} of them` : ''}`;
     if (sub.textContent !== text) sub.textContent = text;
-    this.q.target.classList.toggle('deadly', foe.level > me.level + 3);
+    this.q.target.classList.toggle('deadly', level > me.level + 3);
     (bar.firstElementChild as HTMLElement).style.width = `${(Math.max(0, a.hp) / a.max) * 100}%`;
     return a.id;
   }
@@ -530,11 +559,17 @@ export class Hud {
       const cost = step.k === 'work' ? WORKS[step.id].cost : step.k === 'weapon' || step.k === 'armour' ? forgeCost(step.k, step.tier) : null;
       const ready = cost && canPay(me, cost);
       const hint = w.wave ? `Wave ${w.wave}. Defend the hearth.` : ready ? (step.k === 'work' ? 'You have what you need. Use the hearth.' : 'You have what you need. Use a forge.') : step.hint;
-      const count = step.k === 'slay' ? [w.tally, step.n] : step.k === 'favours' ? [favoursDone(w), step.n] : step.k === 'help' ? [favoursDone(w, step.land), step.n] : null;
+      const count = step.k === 'slay' || step.k === 'deep' ? [w.tally, step.n] : step.k === 'lamps' ? [lampsLit(w, step.land), step.n] : step.k === 'favours' ? [favoursDone(w), step.n] : step.k === 'help' ? [favoursDone(w, step.land), step.n] : null;
       // Who to see, shown on phones too, where the longer hints are tucked away.
       const lead = stepNote(w, me);
       out.push(`<div class="main"><small>Chapter ${w.chapter} · ${esc(CHAPTERS[w.chapter - 1].name)}</small><b>${esc(step.title)}${count ? ` ${Math.min(count[0], count[1])}/${count[1]}` : ''}</b>${cost && !ready ? `<em>${esc(costText(cost, me.mats))}</em>` : ''}${lead ? `<em>${esc(lead)}</em>` : `<span>${esc(hint)}</span>`}</div>`);
-    } else out.push('<div class="main"><small>At peace</small><b>The world is yours</b><span>Take bounties at any board, hunt the echoes of old foes, and explore.</span></div>');
+    } else {
+      // The story has said its piece. There is still always a next thing.
+      const [first, second] = ideas(w, me);
+      out.push(`<div class="main"><small>The world goes on</small><b>${esc(first.title)}</b><span>${esc(first.hint)}</span></div>`);
+      if (second) out.push(`<div><b>${esc(second.title)}</b></div>`);
+    }
+    if (w.deep.now) out.unshift(`<div class="urgent"><b>Depth ${w.deep.now} · wave ${Math.max(1, w.deep.wave)} of ${WAVES}</b>${w.deep.twist === 'none' ? '' : `<br>${esc(TWIST_TEXT[w.deep.twist].split(':')[0])}`}${Math.hypot(me.x - doorSpot(w).x, me.z - doorSpot(w).z) > 26 ? '<br>Get back to the door, or it shuts.' : ''}</div>`);
     for (const b of w.bounties.filter((x) => x.taken).slice(0, 2)) out.push(`<div class="bounty"><b>${esc(b.title)}</b>${b.kind === 'cull' ? ` ${b.have}/${b.need}` : b.kind === 'gather' ? ` ${Math.min(b.need, me.mats[b.res!])}/${b.need}${me.mats[b.res!] >= b.need ? ' · hand in at any board' : ''}` : ''}</div>`);
     const raid = openQuests(w).find((q) => q.kind === 'defend');
     if (raid) out.push(`<div class="urgent"><b>${esc(raid.title)} ${raid.have}/${raid.need}</b></div>`);
@@ -551,7 +586,7 @@ export class Hud {
     this.q.boss.hidden = !a;
     if (!a) return;
     const [name, bar] = this.q.boss.children as unknown as HTMLElement[];
-    const title = `${a.name} · level ${FOES[a.kind].level}`;
+    const title = `${a.name} · level ${a.lvl ?? FOES[a.kind].level}`;
     if (name.textContent !== title) name.textContent = title;
     (bar.firstElementChild as HTMLElement).style.width = `${(Math.max(0, a.hp) / a.max) * 100}%`;
   }
@@ -579,7 +614,7 @@ export class Hud {
       const q = a.persona ? questOf(w, a, me) : null, badge = q?.state === 'offer' ? '!' : q?.state === 'ready' ? '?' : '';
       if (d > 28 && !badge) continue;
       const foe = hostileToPlayer(a), marked = a.id === target;
-      const tall = a.kind === 'wolf' || a.kind === 'spider' ? 1.8 : a.kind === 'dire' || a.kind === 'boar' || a.kind === 'frostwolf' ? 2.2 : a.kind === 'yeti' ? 4 : a.kind === 'imp' ? 1.9 : 2.45;
+      const tall = TALL[a.kind] ?? 2.45;
       put(a.id, a.x, tall * (a.elite || a.bounty !== undefined ? 1.3 : 1), a.z, marked || a.bounty !== undefined || (d < 14 && a.persona) ? a.name : '', d < 16 ? a.say : '', (foe ? 'foe' : a.ai ? 'ai' : '') + (marked ? ' marked' : ''), foe || a.hp < a.max ? Math.max(0, a.hp) / a.max : 1, marked ? '▼' : badge);
     }
     for (const p of w.players) if (p.slot !== me.slot) put('p' + p.slot, p.x, 2.5, p.z, p.name, p.downT > 0 ? 'Help!' : '', 'friend', p.hp / p.max);

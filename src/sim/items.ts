@@ -4,7 +4,7 @@ import { type Affix, AFFIXES, type Gear, type Item, type Mats, type Res, type Sl
 
 export const BAG_SIZE = 30;
 /** The colour of each tier's metal and cloth, on your hero and in your bag alike. */
-export const TIER_COLOR = [0xa8765a, 0xb89a70, 0xaab4c4, 0xff9a5a, 0x7fbf7a, 0x46c0a8, 0x9fd8ff, 0x6a4a8a, 0xeadfb8];
+export const TIER_COLOR = [0xa8765a, 0xb89a70, 0xaab4c4, 0xff9a5a, 0x7fbf7a, 0x46c0a8, 0x9fd8ff, 0x6a4a8a, 0xeadfb8, 0xffb020, 0xff7f86, 0x6fb4ff, 0xd99a48, 0xc79bff];
 export const RARITY = ['Common', 'Fine', 'Rare', 'Epic', 'Legendary'];
 export const RARITY_COLOR = ['#8a8178', '#2f8a4a', '#2f6fd0', '#8a46c8', '#d07a10'];
 
@@ -19,14 +19,14 @@ export const HANDLING: Record<WeaponType, Handling> = {
 };
 
 /** Base numbers by tier. */
-export const WEAPON_DAMAGE = [12, 19, 29, 42, 58, 78, 102, 132, 168];
-const ARMOUR_HP = [0, 35, 75, 125, 185, 255, 335, 430, 540];
-const HELM_HP = [0, 14, 30, 50, 74, 102, 134, 172, 216];
+export const WEAPON_DAMAGE = [12, 19, 29, 42, 58, 78, 102, 132, 168, 212, 262, 322, 394, 480];
+const ARMOUR_HP = [0, 35, 75, 125, 185, 255, 335, 430, 540, 680, 840, 1030, 1250, 1500];
+const HELM_HP = [0, 14, 30, 50, 74, 102, 134, 172, 216, 272, 336, 412, 500, 600];
 
-const METAL = ['Rusty', 'Oakbound', 'Iron', 'Ember', 'Thornsteel', 'Mirescale', 'Rimeforged', 'Obsidian', 'Barrowbane'];
-const COAT = ['Travel clothes', 'Hide coat', 'Iron mail', 'Warded mail', 'Silkweave harness', 'Scale hauberk', 'Rime plate', 'Obsidian plate', 'Barrow plate'];
-const HELM = ['Felt cap', 'Hide hood', 'Iron helm', 'Warded helm', 'Silk cowl', 'Scale helm', 'Horned rime helm', 'Obsidian visor', 'Barrow crown'];
-const CHARM = ['Twine charm', 'Fang charm', 'Iron token', 'Ember pendant', 'Silk knot', 'Pearl eye', 'Frost ring', 'Coal heart', 'Bone signet'];
+const METAL = ['Rusty', 'Oakbound', 'Iron', 'Ember', 'Thornsteel', 'Mirescale', 'Rimeforged', 'Obsidian', 'Barrowbane', 'Ambergold', 'Coralbound', 'Stormforged', 'Clockwork', 'Starmetal'];
+const COAT = ['Travel clothes', 'Hide coat', 'Iron mail', 'Warded mail', 'Silkweave harness', 'Scale hauberk', 'Rime plate', 'Obsidian plate', 'Barrow plate', 'Ambergold mail', 'Coral cuirass', 'Stormplate', 'Brass harness', 'Starmetal plate'];
+const HELM = ['Felt cap', 'Hide hood', 'Iron helm', 'Warded helm', 'Silk cowl', 'Scale helm', 'Horned rime helm', 'Obsidian visor', 'Barrow crown', 'Antlered helm', 'Coral crown', 'Storm helm', 'Brass faceplate', 'Star diadem'];
+const CHARM = ['Twine charm', 'Fang charm', 'Iron token', 'Ember pendant', 'Silk knot', 'Pearl eye', 'Frost ring', 'Coal heart', 'Bone signet', 'Amber bead', 'Tide shell', 'Bottled gale', 'Winding key', 'Fallen star'];
 
 export interface Unique { name: string; slot: Slot; type?: WeaponType; tier: number; affix: [Affix, number][]; text: string }
 /** One named treasure for each old thing in the world. */
@@ -39,6 +39,14 @@ export const UNIQUES: Record<string, Unique> = {
   giant: { name: 'Hoarfather’s Maul', slot: 'weapon', type: 'hammer', tier: 7, affix: [['might', 18], ['life', 120]], text: 'The pass is quiet without it.' },
   drake: { name: 'Drakehide Mantle', slot: 'armour', tier: 8, affix: [['life', 180], ['swift', 10], ['might', 10]], text: 'It will not burn.' },
   regent: { name: 'Dawnbringer', slot: 'weapon', type: 'sword', tier: 8, affix: [['might', 25], ['crit', 12], ['leech', 5], ['haste', 10]], text: 'The first blade, and the last.' },
+  hart: { name: 'Crown of the Hart', slot: 'helm', tier: 9, affix: [['swift', 14], ['life', 220], ['might', 12]], text: 'It sheds in spring. It was never spring.' },
+  wreckback: { name: 'Anchor of the Merrily', slot: 'weapon', type: 'hammer', tier: 10, affix: [['might', 26], ['leech', 6], ['luck', 20]], text: 'It held a ship once. Then it held a crab.' },
+  roc: { name: 'Skyrender', slot: 'weapon', type: 'spear', tier: 11, affix: [['haste', 20], ['crit', 16], ['swift', 10]], text: 'A feather, if you squint. A long, sharp feather.' },
+  colossus: { name: 'The Foreman’s Heart', slot: 'charm', tier: 12, affix: [['haste', 18], ['focus', 24], ['might', 20]], text: 'Still ticking. Still disappointed in you.' },
+  unlit: { name: 'Nightfall and Morning', slot: 'weapon', type: 'daggers', tier: 13, affix: [['crit', 22], ['leech', 8], ['might', 30], ['haste', 14]], text: 'One is dark. One is not. They do not like each other.' },
+  deep10: { name: 'Delver’s Lantern', slot: 'charm', tier: 9, affix: [['luck', 40], ['life', 260], ['focus', 18]], text: 'It shows you what is there, which is not always a kindness.' },
+  deep20: { name: 'Doorwarden’s Coat', slot: 'armour', tier: 12, affix: [['life', 420], ['might', 18], ['focus', 20]], text: 'Somebody stood at the bottom and held it shut from the other side.' },
+  deep30: { name: 'Bottomless', slot: 'weapon', type: 'axe', tier: 13, affix: [['might', 38], ['leech', 9], ['luck', 30]], text: 'You can hear the depth in it when you swing.' },
 };
 
 export const AFFIX_TEXT: Record<Affix, (n: number) => string> = {
@@ -95,7 +103,7 @@ export const isUpgrade = (g: Gear, i: Item) => !g[i.slot] || power(i) > power(g[
 
 export const sellValue = (i: Item) => Math.round((i.tier + 1) * (i.rarity * 2 + 1) * 4 * (1 + 0.3 * i.plus));
 /** The material that belongs to each tier. */
-export const TIER_RES: Res[] = ['wood', 'pelt', 'iron', 'shard', 'silk', 'scale', 'frost', 'obsidian', 'bone'];
+export const TIER_RES: Res[] = ['wood', 'pelt', 'iron', 'shard', 'silk', 'scale', 'frost', 'obsidian', 'bone', 'amber', 'coral', 'storm', 'brass', 'star'];
 export const salvageYield = (i: Item): Partial<Mats> => ({ [TIER_RES[i.tier]]: 1 + i.rarity + (i.tier ? Math.floor(i.plus / 2) : 0) });
 
 /** What the forge asks. Helms and charms are smaller work. */
@@ -109,14 +117,32 @@ const FORGE: [Partial<Mats>, Partial<Mats>][] = [
   [{ frost: 20, scale: 10 }, { frost: 22, pelt: 20 }],
   [{ obsidian: 22, frost: 12 }, { obsidian: 24, frost: 12 }],
   [{ bone: 24, obsidian: 14 }, { bone: 26, obsidian: 14 }],
+  [{ amber: 24, bone: 14 }, { amber: 26, pelt: 24 }],
+  [{ coral: 26, amber: 14 }, { coral: 28, scale: 16 }],
+  [{ storm: 26, iron: 20 }, { storm: 28, frost: 16 }],
+  [{ brass: 28, storm: 14 }, { brass: 30, obsidian: 16 }],
+  [{ star: 30, brass: 16 }, { star: 32, shard: 20 }],
 ];
+/** The best tier there is. */
+export const TOP_TIER = FORGE.length - 1;
 export function forgeCost(slot: Slot, tier: number): Partial<Mats> {
   const [weapon, coat] = FORGE[tier];
   if (slot === 'weapon') return weapon;
   if (slot === 'armour') return coat;
   return Object.fromEntries(Object.entries(coat).map(([r, n]) => [r, Math.ceil(n * 0.6)]));
 }
-export const MAX_PLUS = 5;
+/** How far a thing can be tempered: five times, and once more for every five depths cleared below the ruins. */
+export const maxPlus = (depth: number) => Math.min(15, 5 + Math.floor(depth / 5));
 export function temperCost(i: Item): { coin: number; mats: Partial<Mats> } {
-  return { coin: (i.tier + 1) * 20 * (i.plus + 1), mats: { [TIER_RES[i.tier]]: (i.plus + 1) * 4 } };
+  return { coin: (i.tier + 1) * 20 * (i.plus + 1) * (i.plus < 5 ? 1 : 4), mats: { [TIER_RES[i.tier]]: (i.plus + 1) * 4 } };
+}
+/** What it costs to have a thing's bonuses drawn again. */
+export function reforgeCost(i: Item): { coin: number; mats: Partial<Mats> } {
+  return { coin: (i.tier + 1) ** 2 * (i.rarity + 1) * 6, mats: { [TIER_RES[i.tier]]: 3 + i.rarity * 2 } };
+}
+/** Named treasures are what they are, and plain things have nothing to change. */
+export const canChange = (i: Item) => !i.unique && i.affix.length > 0;
+/** New bonuses, as many and as good a sort as before. The thing itself, and its tempering, stay. */
+export function rerolled(s: { rng: number }, i: Item): Item['affix'] {
+  return makeItem(s, i.id, { slot: i.slot, type: i.type, tier: i.tier, rarity: i.rarity }).affix;
 }
