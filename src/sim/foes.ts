@@ -42,6 +42,19 @@ export const FOES: Record<Kind, Foe> = {
   revenant: f('Barrow knight', 'wild', 30, 1500, 185, { speed: 4.1, reach: 2.6, windup: 0.65, sight: 12, group: 'The barrow guard', xp: 250, coin: 44, drop: 'bone', tier: 8, slams: true }),
   shade: f('Pale shade', 'wild', 31, 800, 150, { speed: 3.6, reach: 14, windup: 0.75, sight: 15, group: 'The barrow guard', xp: 200, coin: 36, drop: 'bone', tier: 8, ranged: true }),
 
+  stag: f('Bramble stag', 'wild', 38, 4200, 340, { speed: 6, reach: 2.4, windup: 0.5, sight: 12, group: 'Rutting stags', xp: 270, coin: 52, drop: 'amber', tier: 9, charges: true }),
+  lion: f('Grass lion', 'wild', 39, 3300, 300, { speed: 6.9, reach: 2.2, windup: 0.36, sight: 14, group: 'Pride of the tall grass', xp: 260, coin: 52, drop: 'amber', tier: 9 }),
+  drowned: f('Drowned sailor', 'wild', 42, 6200, 390, { speed: 4.4, reach: 2.3, windup: 0.55, sight: 12, group: 'Crew of no ship', xp: 340, coin: 60, drop: 'coral', tier: 10 }),
+  siren: f('Reef siren', 'wild', 43, 4600, 400, { speed: 3.8, reach: 14, windup: 0.75, sight: 16, group: 'Crew of no ship', xp: 350, coin: 64, drop: 'coral', tier: 10, ranged: true }),
+  crab: f('Anvil crab', 'wild', 44, 11500, 480, { speed: 3.9, reach: 3, windup: 0.8, sight: 12, group: 'Crew of no ship', xp: 640, coin: 110, drop: 'coral', tier: 10, slams: true }),
+  harpy: f('Gale harpy', 'wild', 46, 7000, 490, { speed: 6, reach: 13, windup: 0.6, sight: 16, group: 'Screaming flight', xp: 430, coin: 72, drop: 'storm', tier: 11, ranged: true }),
+  golem: f('Crag golem', 'wild', 47, 17000, 620, { speed: 3.6, reach: 3, windup: 0.85, sight: 12, group: 'Stones that walk', xp: 760, coin: 120, drop: 'storm', tier: 11, slams: true }),
+  wasp: f('Clockwork wasp', 'wild', 50, 8600, 590, { speed: 7, reach: 2.1, windup: 0.35, sight: 15, group: 'Night shift', xp: 500, coin: 80, drop: 'brass', tier: 12 }),
+  sentry: f('Brass sentry', 'wild', 51, 20500, 790, { speed: 4.2, reach: 2.8, windup: 0.65, sight: 13, group: 'Night shift', xp: 880, coin: 130, drop: 'brass', tier: 12, slams: true }),
+  voidling: f('Voidling', 'wild', 54, 13000, 770, { speed: 6.4, reach: 2.2, windup: 0.4, sight: 14, group: 'What the dark kept', xp: 640, coin: 96, drop: 'star', tier: 13 }),
+  seer: f('Blind seer', 'wild', 55, 12000, 800, { speed: 3.8, reach: 15, windup: 0.75, sight: 17, group: 'What the dark kept', xp: 680, coin: 100, drop: 'star', tier: 13, ranged: true }),
+  titan: f('Fallen titan', 'wild', 56, 35000, 1020, { speed: 3.9, reach: 3.3, windup: 0.9, sight: 13, group: 'What the dark kept', xp: 1550, coin: 220, drop: 'star', tier: 13, slams: true }),
+
   greyjaw: f('Old Greyjaw', 'wild', 6, 800, 20, { speed: 5, reach: 2.8, windup: 0.6, sight: 18, group: 'The great wolf', xp: 200, coin: 60, drop: 'pelt', tier: 2 }),
   chief: f('Chief', 'bandit', 10, 2400, 32, { speed: 3.9, reach: 3, windup: 0.7, sight: 18, group: 'Lord of the camp', xp: 320, coin: 120, drop: 'iron', tier: 3 }),
   king: f('The Hollow King', 'wild', 14, 4600, 40, { speed: 3.3, reach: 3.4, windup: 0.8, sight: 20, group: 'What slept below', xp: 500, coin: 300, drop: 'shard', tier: 4 }),
@@ -50,4 +63,19 @@ export const FOES: Record<Kind, Foe> = {
   giant: f('Hrimgar the Hoarfather', 'wild', 24, 22000, 145, { speed: 3.6, reach: 4.2, windup: 0.85, sight: 22, group: 'Giant of the pass', xp: 3400, coin: 700, drop: 'frost', tier: 7 }),
   drake: f('Vyrakka, the Ash Drake', 'wild', 28, 34000, 180, { speed: 4.8, reach: 4, windup: 0.7, sight: 24, group: 'Last of the drakes', xp: 5000, coin: 900, drop: 'obsidian', tier: 8 }),
   regent: f('The Pale Regent', 'wild', 33, 52000, 215, { speed: 3.8, reach: 3.8, windup: 0.75, sight: 24, group: 'Crown of the barrows', xp: 8000, coin: 1500, drop: 'bone', tier: 8 }),
+  hart: f('The Hart King', 'wild', 41, 170000, 390, { speed: 5.2, reach: 4, windup: 0.65, sight: 24, group: 'Lord of the last week of autumn', xp: 10000, coin: 1900, drop: 'amber', tier: 9 }),
+  wreckback: f('Old Wreckback', 'wild', 45, 270000, 500, { speed: 3.7, reach: 4.4, windup: 0.8, sight: 24, group: 'It wears the ships', xp: 13000, coin: 2300, drop: 'coral', tier: 10 }),
+  roc: f('Skarnhild, the Storm Roc', 'wild', 49, 390000, 620, { speed: 5.4, reach: 4.2, windup: 0.65, sight: 26, group: 'Mother of weather', xp: 16500, coin: 2800, drop: 'storm', tier: 11 }),
+  colossus: f('The Foreman', 'wild', 53, 540000, 790, { speed: 3.6, reach: 4.6, windup: 0.85, sight: 24, group: 'Last order of the Brassworks', xp: 21000, coin: 3400, drop: 'brass', tier: 12 }),
+  unlit: f('The Unlit', 'wild', 58, 800000, 960, { speed: 4.4, reach: 4.2, windup: 0.7, sight: 28, group: 'It ate the first star', xp: 27000, coin: 5000, drop: 'star', tier: 13 }),
 };
+
+/** How hard the usual thing of a level hits and how much it can take, against which anything can be measured. */
+const harm = (level: number) => level ** 1.28 * Math.max(1, level / 30) ** 0.9, body = (level: number) => level ** 2.1 * Math.max(1, level / 30) ** 2.2;
+/** What standing at another level does to one of these: how much more it takes, and how much harder it hits. */
+export const grownTo = (kind: Kind, level: number) => ({ hp: body(level) / body(FOES[kind].level), might: harm(level) / harm(FOES[kind].level) });
+const TIER_FROM = [1, 1, 6, 9, 12, 16, 20, 25, 30, 38, 42, 46, 50, 54];
+/** The tier of gear that suits a level. */
+export const tierAt = (level: number) => Math.max(1, TIER_FROM.filter((l) => l <= level).length - 1);
+/** What bringing down something of this level is worth. */
+export const xpAt = (level: number) => Math.round(0.27 * level * level);

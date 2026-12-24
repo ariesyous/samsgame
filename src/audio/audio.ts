@@ -153,7 +153,7 @@ export class Sound {
 
   private walk(w: World | null, me: Player | undefined, dt: number) {
     if (!w || !me || !me.moving || me.downT > 0 || me.dodgeT > 0 || me.leapT > 0) { this.stride = 0.2; return; }
-    if ((this.stride += dt) < 0.33) return;
+    if ((this.stride += dt) < (me.riding ? 0.19 : 0.33)) return;
     this.stride = 0;
     this.play(this.scene.amb === 'amb-frost' ? 'step-snow' : this.scene.amb === 'amb-mire' ? 'step-wet' : 'step-grass');
   }
@@ -208,7 +208,10 @@ export class Sound {
         // Only a struck node says what it is made of; anything else was picked up.
         return !e.id ? 'pickup' : e.id === 'wood' ? 'gather-wood' : e.id === 'herb' || e.id === 'silk' ? 'gather-plant' : 'gather-stone';
       case 'loot': return !mine ? null : e.n! >= 3 ? 'loot-rare' : 'loot';
-      case 'hurt': case 'drink': case 'level': return mine ? e.k : null;
+      case 'hurt': return !mine ? null : e.n ? 'hurt' : undefined;
+      case 'drink': case 'level': return mine ? e.k : null;
+      case 'lamp': return 'way';
+      case 'deep': return 'night';
       case 'won': return 'chapter';
       case 'coin': case 'quest': case 'done': case 'fail': case 'dawn': case 'night': case 'raid': case 'down': case 'revive':
       case 'goal': case 'craft': case 'chapter': case 'boss': case 'arrow': case 'way': case 'travel': case 'dodge':
@@ -221,7 +224,8 @@ export class Sound {
     switch (e.k) {
       case 'swing': this.hiss(1200, 400, 0.12, 0.2); break;
       case 'hit': this.tone('square', 220, 90, 0.09, 0.2); this.hiss(1600, 500, 0.08, 0.3); break;
-      case 'hurt': if (e.slot === slot) this.tone('sawtooth', 300, 100, 0.18, 0.25); break;
+      // A blow that a ward took rings instead.
+      case 'hurt': if (e.slot === slot) { if (e.n) this.tone('sawtooth', 300, 100, 0.18, 0.25); else { this.tone('triangle', 990, 660, 0.16, 0.2); this.tone('sine', 1480, 1200, 0.22, 0.1); } } break;
       case 'dodge': this.hiss(600, 2600, 0.15, 0.25); break;
       case 'die': this.tone('sawtooth', 160, 45, 0.3, 0.2); break;
       case 'coin': this.tune([19, 26], 0.06); break;
@@ -236,9 +240,12 @@ export class Sound {
       case 'goal': case 'craft': this.tune([7, 12, 16, 19], 0.09, 0.22); break;
       case 'chapter': case 'won': this.tune([0, 4, 7, 12, 7, 12, 16], 0.17, 0.25); break;
       case 'loot': if (e.slot === slot) this.tune(e.n! >= 3 ? [7, 12, 19, 24, 31] : e.n! >= 2 ? [12, 19, 24] : [19, 24], 0.07, 0.16); break;
-      case 'way': this.tune([0, 7, 12, 19, 24], 0.12, 0.2); break;
+      case 'way': case 'lamp': this.tune([0, 7, 12, 19, 24], 0.12, 0.2); break;
       case 'travel': this.hiss(300, 3000, 0.5, 0.3); this.tune([12, 19, 24], 0.08, 0.16); break;
-      case 'skill': this.hiss(400, 1800, 0.22, 0.28); this.tone('triangle', 300, 600, 0.18, 0.18); break;
+      case 'skill':
+        if (e.id === 'ward') { this.tune([0, 7, 16, 19], 0.05, 0.2); break; }
+        if (e.id === 'dawn') { this.tune([12, 16, 19, 24, 28], 0.13, 0.2); this.tone('sine', 220, 880, 0.8, 0.16); break; }
+        this.hiss(400, 1800, 0.22, 0.28); this.tone('triangle', 300, 600, 0.18, 0.18); break;
       case 'boss': this.tone('sawtooth', 90, 60, 0.8, 0.3); break;
       case 'slam': this.tone('sawtooth', 90, 35, 0.35, 0.35); this.hiss(500, 80, 0.3, 0.35); break;
       case 'arrow': this.hiss(2600, 900, 0.09, 0.15); break;

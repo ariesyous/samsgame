@@ -2,23 +2,25 @@
  * What is inside the bag, the forge, the shop and the bounty board. Each returns plain HTML; buttons carry
  * `data-cmd` and `data-id`, which the HUD turns into commands, or `data-item` and `data-set`, which only change what is shown.
  */
-import { AFFIX_TEXT, BAG_SIZE, baseStat, forgeCost, HANDLING, isUpgrade, itemName, MAX_PLUS, plainItem, RARITY, RARITY_COLOR, salvageYield, sellValue, temperCost, TIER_COLOR, UNIQUES } from '../sim/items';
+import { AFFIX_TEXT, BAG_SIZE, baseStat, canChange, forgeCost, HANDLING, isUpgrade, itemName, maxPlus, plainItem, RARITY, RARITY_COLOR, reforgeCost, salvageYield, temperCost, TIER_COLOR, UNIQUES } from '../sim/items';
+import { deepest, depthLevel, depthPay, PRIZES, TWIST_TEXT, twistOf, WAVES } from '../sim/deep';
 import { atBoard, atSmith, atTrader } from '../sim/orders';
 import {
-  BOUNTY_LIMIT, canPay, canTemper, costText, DRAUGHT_PRICE, findItem, forgeTier, maxPotions, PERKS, RES_NAMES, wares, xpNeeded,
+  BOUNTY_LIMIT, canPay, canReforge, canTemper, costText, DRAUGHT_PRICE, findItem, forgeTier, maxPotions, PERKS, priceOf, RES_NAMES, wares, xpNeeded,
 } from '../sim/rpg';
 import { critOf, damageOf, SKILLS, speedOf, swingTime } from '../sim/stats';
-import { type Item, type Mats, type Player, RES, type Slot, SLOTS, WEAPON_TYPES, type WeaponType, type World } from '../sim/types';
+import { type Item, type Mats, type Player, RES, type Res, type Slot, SLOTS, WEAPON_TYPES, type WeaponType, type World } from '../sim/types';
 
 export const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-export const bagLine = (mats: Mats) => RES.filter((r) => mats[r]).map((r) => `<span class="res ${r}">${mats[r]} ${RES_NAMES[r]}</span>`).join('');
+/** Little labels for what you carry: all of it, or only some sorts. */
+export const bagLine = (mats: Mats, only?: Set<Res>) => RES.filter((r) => mats[r] && (!only || only.has(r))).map((r) => `<span class="res ${r}">${mats[r]} ${RES_NAMES[r]}</span>`).join('');
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
 
 export const SLOT_NAMES: Record<Slot, string> = { weapon: 'Weapon', helm: 'Helm', armour: 'Armour', charm: 'Charm' };
 
 /** What the player has picked out on a panel. */
-export interface Picks { item: number; slot: Slot; type: WeaponType; tier: number }
-export const noPicks = (): Picks => ({ item: 0, slot: 'weapon', type: 'sword', tier: 0 });
+export interface Picks { item: number; slot: Slot; type: WeaponType; tier: number; depth: number }
+export const noPicks = (): Picks => ({ item: 0, slot: 'weapon', type: 'sword', tier: 0, depth: 0 });
 
 /* Little drawings, so a thing can be told apart at a glance. */
 const SHAPES: Record<WeaponType | 'helm' | 'armour' | 'charm', string> = {
@@ -49,12 +51,17 @@ function detail(w: World, me: Player, item: Item): string {
   const stat = item.slot === 'charm' ? '' : `<p class="stat"><b>${baseStat(item)}</b> ${statName(item.slot)}${diff ? ` <em class="${diff > 0 ? 'good' : 'warn'}">${diff > 0 ? '▲' : '▼'} ${Math.abs(diff)}</em>` : ''}</p>`;
   const acts: string[] = [];
   if (!mine) acts.push(`<button data-cmd="equip" data-id="${item.id}" class="go">Equip</button>`);
-  if (atSmith(w, me) && item.plus < MAX_PLUS) {
+  const most = maxPlus(w.deep.best);
+  if (atSmith(w, me) && canChange(item)) {
+    const c = reforgeCost(item);
+    acts.push(`<button data-cmd="reforge" data-id="${item.id}" ${canReforge(me, item) ? '' : 'disabled'}>Draw new bonuses</button><small class="cost">${c.coin} coin, ${esc(costText(c.mats, me.mats))}</small>`);
+  }
+  if (atSmith(w, me) && item.plus < most) {
     const c = temperCost(item);
     acts.push(`<button data-cmd="temper" data-id="${item.id}" ${canTemper(w, me, item) ? '' : 'disabled'}>Temper to +${item.plus + 1}</button><small class="cost">${c.coin} coin, ${esc(costText(c.mats, me.mats))}</small>`);
   }
   if (!mine) {
-    if (atTrader(w, me)) acts.push(`<button data-cmd="sell" data-id="${item.id}">Sell for ${sellValue(item)}</button>`);
+    if (atTrader(w, me)) acts.push(`<button data-cmd="sell" data-id="${item.id}">Sell for ${priceOf(w, item)}</button>`);
     acts.push(`<button data-cmd="salvage" data-id="${item.id}" class="danger">Break down (${esc(costText(salvageYield(item)))})</button>`);
   }
   return `<div class="detail" style="--r:${RARITY_COLOR[item.rarity]}">
@@ -96,19 +103,37 @@ export function forgeHtml(w: World, me: Player, pick: Picks): string {
   const chips = <T extends string | number>(key: string, list: T[], on: T, text: (v: T) => string) => list.map((v) => `<button data-set="${key}:${v}" class="${v === on ? 'on' : ''}">${text(v)}</button>`).join('');
   const temper = SLOTS.map((s) => {
     const i = me.gear[s];
-    if (!i || i.plus >= MAX_PLUS) return '';
+    if (!i || i.plus >= maxPlus(w.deep.best)) return '';
     const c = temperCost(i);
     return `<div class="craft">${icon(i)}<p><b>${esc(itemName(i))}</b><br><small>${i.tier > top ? 'Beyond this smith, for now.' : `${c.coin} coin · ${esc(costText(c.mats, me.mats))}`}</small></p><button data-cmd="temper" data-id="${i.id}" ${canTemper(w, me, i) ? '' : 'disabled'}>Temper</button></div>`;
   }).join('');
   return `<div class="card forge"><div class="row head"><h2>The forge</h2><button data-a="close">Done</button></div>
     <div class="row small chips">${chips('slot', [...SLOTS], slot, (s) => SLOT_NAMES[s as Slot])}</div>
     ${slot === 'weapon' ? `<div class="row small chips">${chips('type', [...WEAPON_TYPES], pick.type, (t) => HANDLING[t as WeaponType].name)}</div>` : ''}
-    <div class="row small chips"><span class="hint">Tier</span>${chips('tier', Array.from({ length: top }, (_, i) => i + 1), tier, (n) => String(n))}</div>
+    <div class="row small chips"><span class="hint">Tier</span>${chips('tier', Array.from({ length: Math.min(6, top) }, (_, i) => top - Math.min(6, top) + 1 + i), tier, (n) => String(n))}</div>
     <div class="craft">${icon(made)}<p><b>${esc(itemName(made))}</b>${slot === 'charm' ? '' : ` · ${baseStat(made)} ${statName(slot)}`}<br>
       <small>${slot === 'weapon' ? esc(HANDLING[pick.type].text) + ' ' : ''}Comes out Fine, with a bonus of its own.${worn ? ` You wear ${esc(itemName(worn))}${slot === 'charm' ? '' : ` (${baseStat(worn)})`}.` : ''}<br>${esc(costText(cost, me.mats))}</small></p>
       <button data-cmd="craft" data-id="${slot}:${tier}${slot === 'weapon' ? ':' + pick.type : ''}" class="go" ${canPay(me, cost) ? '' : 'disabled'}>Forge</button></div>
     ${temper ? `<h3>Temper what you wear</h3>${temper}` : ''}
+    ${w.chapter >= 4 && maxPlus(w.deep.best) < 15 ? `<p class="hint">Things can be tempered to +${maxPlus(w.deep.best)} here. Every fifth depth cleared under the ruins allows one more. To draw new bonuses for a thing, pick it out in your bag while you stand by a smith.</p>` : ''}
     <p class="bagline">${bagLine(me.mats) || 'You have no materials yet.'}</p></div>`;
+}
+
+/** The door under the ruins: how deep to go this time, what is odd about it, and what it pays. */
+export function belowHtml(w: World, me: Player, pick: Picks): string {
+  const most = deepest(w), depth = pick.depth >= 1 && pick.depth <= most ? pick.depth : most;
+  const pay = depthPay(w, depth), level = depthLevel(depth), prize = PRIZES[depth], [twist, about] = TWIST_TEXT[twistOf(w, depth)].split(': ');
+  const fifth = depth % 5 === 0, step = (n: number) => `<button data-set="depth:${Math.max(1, Math.min(most, depth + n))}" ${depth + n < 1 || depth + n > most ? 'disabled' : ''} aria-label="${n > 0 ? 'Deeper' : 'Less deep'}">${n > 0 ? '+' : '−'}${Math.abs(n)}</button>`;
+  return `<div class="card below"><div class="row head"><h2>The door under the ruins</h2><button data-a="close">Not now</button></div>
+    <p>${w.deep.best ? `The deepest anyone here has cleared is <b>${w.deep.best}</b>.` : 'Nobody has cleared a depth yet.'} At each one, ${WAVES === 3 ? 'three' : WAVES} waves come up the stairs. Stay near the door until the last of them.</p>
+    <div class="row depth">${step(-5)}${step(-1)}<b>Depth ${depth}</b>${step(1)}${step(5)}</div>
+    <ul class="affix"><li class="${level > me.level + 3 ? 'warn' : ''}">Foes of level ${level}${level > me.level + 3 ? ', well above yours' : ''}</li>
+      ${about ? `<li>${esc(twist)}: ${esc(about)}</li>` : ''}
+      ${fifth ? '<li>Something with a name is waiting at the bottom of this one</li>' : ''}
+      <li>Pays ${pay.coin} coin, ${pay.xp} experience and ${fifth ? 'two pieces' : 'a piece'} of tier ${pay.tier} gear, rare or better</li>
+      ${prize ? `<li>Holds ${esc(UNIQUES[prize].name)}</li>` : ''}
+      ${fifth && depth > w.deep.best && maxPlus(depth) > maxPlus(w.deep.best) ? `<li>The first time, lets every forge temper to +${maxPlus(depth)}</li>` : ''}</ul>
+    <button class="big" data-a="down" data-depth="${depth}">Go below</button></div>`;
 }
 
 export function shopHtml(w: World, me: Player): string {

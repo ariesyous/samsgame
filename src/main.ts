@@ -140,7 +140,7 @@ function enter(w: World) {
   input.capture();
   hud.toast(`Day ${Math.floor(w.time) + 1} in Emberwick`);
   // A hero from before the world grew is told what is new, once.
-  if (w.grew && !guest) { delete w.grew; hud.news(); }
+  if (w.grew && !guest) { delete w.grew; hud.news(w); }
   void keep();
 }
 
@@ -185,9 +185,11 @@ function report(list: Ev[]) {
     else if (e.k === 'boss') hud.toast(e.text!, 'bad');
     else if (e.k === 'craft') { if (mine) hud.toast(e.text!, 'good'); }
     // There is no ending: the last chapter closes and the world carries on.
-    else if (e.k === 'won') { hud.banner(e.text!, 'The world is still yours. There are bounties to claim and old foes stirring.', 10); if (!guest) void keep(); }
+    else if (e.k === 'won') { hud.banner(e.text!, 'And the door under the ruins is still open. Nobody has found the bottom of the stairs.', 10); if (!guest) void keep(); }
     else if (e.k === 'loot') { if (mine) hud.toast(`Found: ${e.text}`, `loot r${e.n}`); }
     else if (e.k === 'way') { hud.banner(e.text!, 'Travel here from the map (M).'); if (!guest) void keep(); }
+    else if (e.k === 'lamp') { hud.toast(e.text!, 'good'); if (!guest) void keep(); }
+    else if (e.k === 'deep') hud.banner(e.text!);
     else if (e.k === 'travel') { if (mine) { view.cam.snap(p); hud.toast(`You travel to ${e.text}`); } }
     else if (e.k === 'done') hud.toast(e.text!, 'good');
     else if (e.k === 'fail') hud.toast(`Failed: ${e.text}`, 'bad');
@@ -245,9 +247,9 @@ input.onUse = () => {
   const p = me();
   if (!playing || hud.open || !world || !p) return;
   const u = useTarget(world, p);
-  if (u?.kind === 'talk' || u?.kind === 'forge' || u?.kind === 'hearth' || u?.kind === 'board') {
+  if (u?.kind === 'talk' || u?.kind === 'forge' || u?.kind === 'hearth' || u?.kind === 'board' || u?.kind === 'door') {
     input.release(Btn.Use);
-    if (u.kind === 'talk') hud.talk(u.id); else if (u.kind === 'forge') hud.forge(); else if (u.kind === 'board') hud.board(); else hud.hearth();
+    if (u.kind === 'talk') hud.talk(u.id); else if (u.kind === 'forge') hud.forge(); else if (u.kind === 'board') hud.board(); else if (u.kind === 'door') hud.below(); else hud.hearth();
   }
 };
 

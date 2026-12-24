@@ -2,7 +2,6 @@
  * Co-op. Only the host runs the world. Guests send what they are pressing, the host sends back what happened.
  * A guest moves their own hero straight away and lets the host's answer pull it gently into line.
  */
-import { makeMap } from '../sim/gen';
 import { clean, command, type Command } from '../sim/orders';
 import { ALL_BUTTONS, type Ev, type Input, MAX_PLAYERS, NO_INPUT, TICK, type Player, type World } from '../sim/types';
 import { addPlayer, removePlayer, step, steer } from '../sim/world';
@@ -72,7 +71,7 @@ export class Host {
       if (w.rev !== this.sentRev && this.ticks % 30 === 0) { this.sentRev = w.rev; this.all({ k: 'world', world: w }); }
       const r = (v: number) => Math.round(v * 100) / 100;
       this.all({
-        k: 'snap', time: w.time, village: w.village, chapter: w.chapter, step: w.step, tally: w.tally, wave: w.wave, zones: w.zones, players: w.players.map(({ bag, ...p }) => p), events: this.events,
+        k: 'snap', time: w.time, village: w.village, chapter: w.chapter, step: w.step, tally: w.tally, wave: w.wave, deep: w.deep, zones: w.zones, players: w.players.map(({ bag, ...p }) => p), events: this.events,
         actors: w.actors.map((a) => [a.id, r(a.x), r(a.z), r(a.facing), a.hp, a.state, a.dead ? r(a.deadT) : -1, r(a.hurtT), a.say]),
       });
     }
@@ -104,7 +103,7 @@ export class Guest {
     else if (m.k === 'snap') {
       const w = this.world, mine = this.me;
       w.time = m.time as number; w.village = m.village as World['village'];
-      w.chapter = m.chapter as number; w.step = m.step as number; w.tally = m.tally as number; w.wave = m.wave as number; w.zones = m.zones as World['zones'];
+      w.chapter = m.chapter as number; w.step = m.step as number; w.tally = m.tally as number; w.wave = m.wave as number; w.deep = m.deep as World['deep']; w.zones = m.zones as World['zones'];
       // Bags are only sent with the whole world, so keep the ones we have.
       w.players = (m.players as Player[]).map((p) => ({ ...p, bag: w.players.find((q) => q.slot === p.slot)?.bag ?? [] }));
       if (mine) this.adopt(mine);
@@ -126,7 +125,7 @@ export class Guest {
   }
   tick(local: Input) {
     const me = this.me, f = tidy(local);
-    if (me && this.world) steer(makeMap(this.world.seed), me, f, TICK);
+    if (me && this.world) steer(this.world, me, f, TICK);
     const now = JSON.stringify(f);
     // Send changes at once, and repeat now and then.
     if (now !== this.last || ++this.since > 6) { this.last = now; this.since = 0; this.say({ k: 'in', i: f }); }

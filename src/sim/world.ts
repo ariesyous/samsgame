@@ -1,14 +1,17 @@
 /** The moment-to-moment game: walking, fighting, and what everyone is doing right now. */
-import { FOES } from './foes';
-import { across, along, dryOut, freshName, type GameMap, hashSeed, isWater, POOL_RIM, makeMap, makeStationFolk, makeVillager, WARD } from './gen';
+import { deepest, DEEP_FROM, doorSpot, grow, noDeep, updateDeep } from './deep';
+import { FOES, tierAt } from './foes';
+import { across, along, confine, dryOut, freshName, type GameMap, hashSeed, isWater, POOL_RIM, makeMap, makeStationFolk, makeVillager, WARD } from './gen';
+import { LAND_HARM, LAND_HARM_BEASTS, marks, type Pattern, weather } from './hazards';
 import { completeQuest, emit, feel, kill, newDay, nightfall, note, openQuests, playerKey, remember, resettle, spawn } from './life';
 import { plainItem } from './items';
+import { LANDS, RING } from './lands';
 import { nextRandom, pick, range } from './rng';
-import { bossSpot, bountyKill, chestShut, countKill, countSlain, currentStep, drink, fillBoard, gainXp, loot, makeNodes, nextStep, nodeOpen, openChest, progress, rarityRoll, refit, regrow, RES_NAMES, strikeNode, taleOf, towerSpot, treasure, uniqueFor, wardenOf, CAMP_CLEAR, CAMP_REST, campReady, hunted } from './rpg';
-import { count, critOf, damageOf, leechOf, luckOf, SKILLS, skillHaste, speedOf, swingTime, weaponOf } from './stats';
+import { bossSpot, bountyKill, chestShut, countKill, countSlain, currentStep, drink, fillBoard, forgeTier, gainXp, GRACE, lightLamp, loot, makeNodes, nextStep, nodeOpen, openChest, PASSES, passesOpen, progress, rarityRoll, refit, regrow, RES_NAMES, strikeNode, taleOf, towerSpot, treasure, uniqueFor, wardenOf, CAMP_CLEAR, CAMP_REST, campReady, hunted } from './rpg';
+import { count, critOf, damageOf, leechOf, luckOf, SKILLS, skillHaste, speedOf, swingTime, wardOf, WARD_TIME, weaponOf } from './stats';
 import { TALES } from './stories';
 import {
-  type Actor, type BossKind, Btn, byId, DAY, day, dist, hour, type Input, isBoss, isNight, type Job, type Kind, type MobKind, NO_INPUT, noMats, type Player, type Point, RADIUS, RES, TICK, type World,
+  type Actor, type BossKind, Btn, byId, DAY, day, dist, FAR, hour, type Input, isBoss, isNight, type Job, type Kind, type MobKind, NO_INPUT, noMats, type Player, type Point, RES, TICK, type World, type Zone,
 } from './types';
 
 export { FOES };
@@ -16,10 +19,10 @@ export { FOES };
 export function createWorld(seed: string): World {
   const m = makeMap(seed), s = { rng: hashSeed(seed + ':people') };
   const w: World = {
-    v: 3, seed, rng: hashSeed(seed + ':history'), time: 0.04, nextId: 1, actors: [], players: [], absent: [],
+    v: 4, seed, rng: hashSeed(seed + ':history'), time: 0.04, nextId: 1, actors: [], players: [], absent: [],
     village: { food: 60, safety: 55, morale: 60 }, quests: [], chronicle: [], plans: {}, ideas: [], burnt: [],
     chapter: 1, step: 0, tally: 0, nodes: [], zones: [], built: [], stories: {}, wave: 0, waveT: 0,
-    ways: ['hearth'], bounties: [], opened: {}, slain: {}, camps: {},
+    ways: ['hearth'], bounties: [], lit: [], deep: noDeep(), skyT: 12, opened: {}, slain: {}, camps: {},
     rev: 1, spawnT: 0.2, towerT: 0, raidDay: -1, duskDay: -1, events: [],
   };
   const jobs: Job[] = ['farmer', 'farmer', 'farmer', 'farmer', 'woodcutter', 'woodcutter', 'guard', 'guard', 'guard', 'trader', 'healer', 'smith'];
@@ -46,7 +49,7 @@ export function createWorld(seed: string): World {
   for (let i = 0; i < 3; i++) spawn(w, 'bandit', m.places.camp, 6);
   for (let i = 0; i < 5; i++) spawn(w, 'wolf', m.places.forest, 12);
   for (const a of w.actors) if (a.side === 'village') { a.x = a.tx = a.post.x; a.z = a.tz = a.post.z; }
-  w.actors.push(...makeStationFolk(seed, taken));
+  w.actors.push(...makeStationFolk(seed, taken), ...makeStationFolk(seed, taken, true));
   makeNodes(w);
   fillBoard(w);
   note(w, `A new chapter begins in the valley of ${seed}.`);
@@ -59,7 +62,7 @@ export function addPlayer(w: World, slot: number, name: string): Player {
   if (old) return old;
   const p: Player = {
     slot, name, x: (slot - 1.5) * 1.6, z: 3.5, facing: 0, hp: 100, max: 100, atkT: 0, atkCd: 0, chain: 0, chainT: 0, struck: false,
-    dodgeT: 0, dodgeCd: 0, dx: 0, dz: 1, hurtT: 0, invuln: 1, weakT: 0, potionT: 0, downT: 0, reviveT: 0,
+    dodgeT: 0, dodgeCd: 0, dx: 0, dz: 1, hurtT: 0, invuln: 1, weakT: 0, potionT: 0, shield: 0, shieldT: 0, riding: false, graceAt: 0, downT: 0, reviveT: 0,
     coin: 10, potions: 2, mats: noMats(), gear: { weapon: plainItem(w.nextId++, 'weapon', 0), helm: null, armour: null, charm: null }, bag: [],
     xp: 0, level: 1, perks: [], offer: [], pending: 0, cds: SKILLS.map(() => 0), leapT: 0, focus: '', pack: null, prev: 0, moving: false,
   };
@@ -115,19 +118,32 @@ export function move(m: GameMap, b: Point, dx: number, dz: number, r = 0.45) {
   }
   // The hearth fire.
   const h = Math.hypot(x, z); if (h < 1.3 && h > 1e-4) { x *= 1.3 / h; z *= 1.3 / h; }
-  const d = Math.hypot(x, z); if (d > RADIUS) { x *= RADIUS / d; z *= RADIUS / d; }
   b.x = x; b.z = z;
+  confine(m, b);
 }
 
-/** Where to head next to reach a goal: straight there, or by the bridge if the river is between. */
+/** Until the Regent is unmade the passes stay shut, and you stay this side of them. */
+export function atGate(w: World, p: Point) {
+  if (passesOpen(w)) return false;
+  const d = Math.hypot(p.x, p.z);
+  if (d <= FAR.gate - 1) return false;
+  p.x *= (FAR.gate - 1) / d; p.z *= (FAR.gate - 1) / d;
+  return true;
+}
+
+/** Where to head next to reach a goal: straight there, or if the river is between, by the bridge or round the end of it, whichever is shorter. */
 export function route(m: GameMap, from: Point, to: Point): Point {
-  const reach = m.river.end + 4;
-  if (Math.hypot(from.x, from.z) > reach || Math.hypot(to.x, to.z) > reach) return to;
-  const mid = (m.river.lo + m.river.hi) / 2, near = along(m, from.x, from.z) < mid;
-  if (near === along(m, to.x, to.z) < mid) return to;
-  const a = along(m, from.x, from.z), lined = Math.abs(across(m, from.x, from.z)) < m.river.half - 0.8 && a > m.river.lo - 5 && a < m.river.hi + 5;
+  const { lo, hi, half, end, pool, dx, dz } = m.river, mid = (lo + hi) / 2, a = along(m, from.x, from.z), b = along(m, to.x, to.z), near = a < mid;
+  if (near === b < mid) return to;
+  // Where the straight way there would cross.
+  const c = across(m, from.x, from.z), over = c + ((across(m, to.x, to.z) - c) * (mid - a)) / (b - a), tip = end + pool + POOL_RIM;
+  if (Math.abs(over) > tip) return to;
   const here = near ? m.river.near : m.river.far, there = near ? m.river.far : m.river.near;
-  return lined ? there : here;
+  if (Math.abs(c) < half - 0.8 && a > lo - 5 && a < hi + 5) return there;
+  const ends = [tip + 1.5, -tip - 1.5].map((side): Point => ({ x: dx * mid + dz * side, z: dz * mid - dx * side }));
+  let best = here, least = dist(from, here) + dist(here, there) + dist(there, to);
+  for (const e of ends) { const long = dist(from, e) + dist(e, to); if (long < least) { least = long; best = e; } }
+  return best;
 }
 
 function walk(m: GameMap, a: Actor, goal: Point, speed: number) {
@@ -141,15 +157,29 @@ function walk(m: GameMap, a: Actor, goal: Point, speed: number) {
 /* ───────────── fighting ───────────── */
 
 /** Whether a player's blade should touch this one. Friends are safe unless someone picked a fight. */
+/** How much harder this one hits than others of its kind. */
+const mightOf = (a: Actor) => (a.might ?? 1) * (a.elite ? 1.4 : 1);
 export const hostileToPlayer = (a: Actor) => !a.dead && a.state !== 'held' && a.land === undefined && (a.side !== 'village' || !!a.provoked);
 const fights = (a: Actor) => a.side !== 'village' || a.job === 'guard';
-const enemies = (a: Actor, b: Actor) => !b.dead && b.state !== 'held' && a.side !== b.side && a.land === undefined && b.land === undefined && (a.side === 'village' || b.side === 'village');
+const enemies = (a: Actor, b: Actor) => !b.dead && b.state !== 'held' && a.side !== b.side && a.land === undefined && b.land === undefined && !a.deep && !b.deep && (a.side === 'village' || b.side === 'village');
 
-function hurtPlayer(w: World, p: Player, damage: number) {
+/** `spares` is for harm that never takes the last of your health. */
+function hurtPlayer(w: World, p: Player, damage: number, spares = false) {
   if (p.invuln > 0 || p.downT > 0 || p.leapT > 0) return;
-  const hurt = Math.round(damage * (1 - 0.08 * count(p, 'stone')));
-  p.hp -= hurt; p.hurtT = 0.35; p.invuln = 0.45;
+  let hurt = Math.round(damage * (1 - 0.08 * count(p, 'stone')));
+  p.hurtT = 0.35; p.invuln = 0.45; p.riding = false;
+  if (p.shield > 0) {
+    const kept = Math.min(p.shield, hurt);
+    p.shield -= kept; hurt -= kept;
+    if (!hurt) { emit(w, 'hurt', p, { slot: p.slot, n: 0, text: 'warded' }); return; }
+  }
+  if (spares) hurt = Math.max(0, Math.min(hurt, Math.ceil(p.hp) - 1));
+  p.hp -= hurt;
   emit(w, 'hurt', p, { slot: p.slot, n: hurt });
+  if (p.hp <= 0 && w.built.includes('starwell') && w.time >= p.graceAt) {
+    p.hp = Math.round(p.max * 0.35); p.graceAt = w.time + GRACE / DAY; p.invuln = 2;
+    emit(w, 'ward', p, { slot: p.slot, n: 4 }); emit(w, 'toast', p, { slot: p.slot, text: 'The stars caught you.' });
+  }
   if (p.hp <= 0) { p.hp = 0; p.downT = w.players.length > 1 ? 10 : 1.6; p.reviveT = 0; emit(w, 'down', p, { slot: p.slot, text: `${p.name} is down!` }); }
 }
 
@@ -171,23 +201,27 @@ export function hurtActor(w: World, a: Actor, damage: number, by: string, crit =
     if (q.kind === 'defend' && raider && !w.actors.some((x) => x.raid && !x.dead)) completeQuest(w, q, player);
     if (q.kind === 'rescue' && q.target === a.id) { q.state = 'failed'; w.rev++; }
   }
-  if (isBoss(kind)) { w.slain[kind] = w.time; progress(w); }
+  if (isBoss(kind) && !a.deep) { w.slain[kind] = w.time; progress(w); }
 }
 
+/** Worth of a thing that has outgrown its kind, as a multiple: experience follows its strength, coin less so. */
+const grownWorth = (a: Actor, kind: Kind) => { const k = (a.lvl ?? FOES[kind].level) / FOES[kind].level; return { xp: k * k, coin: Math.max(1, k ** 1.1) }; };
 /** What the fallen leave behind. Materials and coin go straight into your bag: nothing to stoop for. */
 function reward(w: World, p: Player, a: Actor, kind: Kind) {
   if (kind === 'villager') return;
-  const foe = FOES[kind];
+  const base = FOES[kind], worth = grownWorth(a, kind);
+  const foe = a.lvl ? { ...base, xp: Math.round(base.xp * worth.xp * (a.deep ? 0.6 : 1)), coin: Math.round(base.coin * worth.coin), tier: a.deep ? Math.min(tierAt(a.lvl), forgeTier(w)) : Math.min(Math.max(tierAt(a.lvl), base.tier), Math.max(base.tier, forgeTier(w))) } : base;
   const grant = (o: Player, n: number) => { if (!foe.drop) return; o.mats[foe.drop] += n; emit(w, 'gather', a, { slot: o.slot, n, text: `+${n} ${RES_NAMES[foe.drop]}` }); };
   countKill(w, kind);
   countSlain(w, a);
   if (isBoss(kind)) {
-    const echo = a.name.startsWith('Echo');
+    const echo = a.name.startsWith('Echo') || !!a.deep;
     for (const o of w.players) {
       o.coin += Math.round(foe.coin * luckOf(o)); grant(o, 8); gainXp(w, o, Math.round(foe.xp * (echo ? 0.6 : 1)));
       // The first time gives its treasure. After that it is luck.
       const key = uniqueFor(kind), has = [...o.bag, ...Object.values(o.gear)].some((i) => i?.unique === kind);
-      if (key && !has && (!echo || nextRandom(w) < 0.5)) treasure(w, o, key, a);
+      // A shadow only carries what the real one has already lost.
+      if (key && !has && (!echo || nextRandom(w) < 0.5) && (!a.deep || w.slain[kind] !== undefined)) treasure(w, o, key, a);
       else loot(w, o, { slot: pick(w, ['weapon', 'helm', 'armour', 'charm'] as const), tier: foe.tier, rarity: 2 + (nextRandom(w) < 0.4 ? 1 : 0) }, a);
     }
   } else {
@@ -205,7 +239,8 @@ function reward(w: World, p: Player, a: Actor, kind: Kind) {
     // Now and then they were carrying something.
     if (elite || nextRandom(w) < 0.06 * luckOf(p)) loot(w, p, { slot: pick(w, ['weapon', 'weapon', 'helm', 'armour', 'charm'] as const), tier: foe.tier, rarity: elite ? Math.max(2, rarityRoll(w, 0.6)) : rarityRoll(w) }, a);
   }
-  bountyKill(w, a, kind, p);
+  // What came out of the door has nothing to do with the notices on the board.
+  if (!a.deep) bountyKill(w, a, kind, p);
   emit(w, 'coin', a, { slot: p.slot });
   w.rev++;
 }
@@ -235,7 +270,8 @@ export function markOf(w: World, p: Player): Actor | undefined {
 /** One blow from a hero, with the chance of a telling one. */
 function blow(w: World, p: Player, a: Actor, scale: number) {
   const crit = nextRandom(w) < critOf(p);
-  const damage = Math.max(1, Math.round(damageOf(p, w) * scale * (crit ? 1.8 : 1) * (p.weakT > 0 ? 0.6 : 1) * range(w, 0.92, 1.08)));
+  const fit = (1 + (isBoss(a.kind) || a.elite ? 0.1 * count(p, 'hunter') : 0)) * (1 + (a.hp < a.max * 0.3 ? 0.25 * count(p, 'finisher') : 0));
+  const damage = Math.max(1, Math.round(damageOf(p, w) * scale * fit * (crit ? 1.8 : 1) * (p.weakT > 0 ? 0.6 : 1) * range(w, 0.92, 1.08)));
   const dealt = Math.min(damage, Math.max(0, a.hp)), leech = leechOf(p);
   if (leech && p.downT <= 0) p.hp = Math.min(p.max, p.hp + dealt * leech);
   hurtActor(w, a, damage, playerKey(p), crit);
@@ -269,7 +305,9 @@ function strike(w: World, m: GameMap, p: Player) {
 
 /* ───────────── skills ───────────── */
 
-function useSkill(w: World, m: GameMap, p: Player, i: number) {
+/** How much harder skills hit for those who have worked at it. */
+const channelOf = (p: Player) => 1 + 0.15 * count(p, 'channel');
+function useSkill(w: World, p: Player, i: number) {
   const skill = SKILLS[i];
   if (!skill || p.level < skill.level || p.cds[i] > 0 || p.downT > 0) return;
   if (skill.id === 'bolt') {
@@ -284,12 +322,20 @@ function useSkill(w: World, m: GameMap, p: Player, i: number) {
     p.leapT = 0.3; p.atkT = 0; p.dodgeT = 0;
     const far = t ? Math.min(9, Math.max(0, dist(p, t) - 1.6)) : 8;
     p.dx = Math.sin(p.facing) * (far / 0.3); p.dz = Math.cos(p.facing) * (far / 0.3);
-  } else {
+  } else if (skill.id === 'whirl') {
     emit(w, 'slam', p, { slot: p.slot, n: 4.6 });
-    for (const a of w.actors) if (hostileToPlayer(a) && dist(a, p) < 4.6 + (isBoss(a.kind) ? 0.9 : 0)) { blow(w, p, a, 1.3); blow(w, p, a, 1.3); }
+    for (const a of w.actors) if (hostileToPlayer(a) && dist(a, p) < 4.6 + (isBoss(a.kind) ? 0.9 : 0)) { blow(w, p, a, 1.3 * channelOf(p)); blow(w, p, a, 1.3 * channelOf(p)); }
     p.hp = Math.min(p.max, p.hp + p.max * 0.15);
+  } else if (skill.id === 'ward') {
+    for (const o of w.players) if (o.downT <= 0 && dist(o, p) < 8) { o.shield = Math.max(o.shield, Math.round(o.max * wardOf(p))); o.shieldT = WARD_TIME; }
+    emit(w, 'ward', p, { slot: p.slot, n: 3 });
+  } else {
+    const t = targetOf(w, p, 18);
+    if (!t) return;
+    p.facing = Math.atan2(t.x - p.x, t.z - p.z);
+    w.zones.push({ x: t.x, z: t.z, r: 5.5, t: 0, dur: 0.8, damage: 1, kind: 'dawn', fx: p.x, fz: p.z, side: 'village', by: playerKey(p) });
   }
-  p.cds[i] = skill.cd * skillHaste(p);
+  p.cds[i] = skill.cd * skillHaste(p) * (w.built.includes('rods') ? 0.9 : 1);
   emit(w, 'skill', p, { slot: p.slot, id: skill.id });
 }
 /** The leap comes down. */
@@ -297,13 +343,13 @@ function land(w: World, p: Player) {
   emit(w, 'slam', p, { slot: p.slot, n: 3.8 });
   for (const a of w.actors) if (hostileToPlayer(a) && dist(a, p) < 3.8 + (isBoss(a.kind) ? 0.9 : 0)) {
     if (!isBoss(a.kind)) { a.state = 'recover'; a.t = 0.8; a.act = undefined; }
-    blow(w, p, a, 1.9);
+    blow(w, p, a, 1.9 * channelOf(p));
   }
 }
 
 /* ───────────── the Use button ───────────── */
 
-export type Use = { kind: 'revive' | 'free' | 'take' | 'give' | 'pack' | 'home' | 'talk' | 'item' | 'forge' | 'hearth' | 'board' | 'chest'; label: string; id: string };
+export type Use = { kind: 'revive' | 'free' | 'take' | 'give' | 'pack' | 'home' | 'talk' | 'item' | 'forge' | 'hearth' | 'board' | 'chest' | 'lamp' | 'door'; label: string; id: string };
 
 export function useTarget(w: World, p: Player): Use | null {
   if (p.downT > 0) return null;
@@ -325,6 +371,8 @@ export function useTarget(w: World, p: Player): Use | null {
   }
   const chest = m.chests.findIndex((c, i) => dist(c, p) < 2.4 && chestShut(w, i));
   if (chest >= 0) return { kind: 'chest', label: 'Open the chest', id: String(chest) };
+  const lamp = m.lamps.findIndex((l, i) => dist(l, p) < 2.6 && !w.lit.includes(i));
+  if (lamp >= 0) return { kind: 'lamp', label: 'Light the old lamp', id: String(lamp) };
   let best: Actor | undefined, bd = 3.2;
   for (const a of w.actors) {
     if (a.dead || a.state === 'held' || a.kind !== 'villager') continue;
@@ -336,6 +384,7 @@ export function useTarget(w: World, p: Player): Use | null {
     if (dist(m.places.smithy, p) < 3) return { kind: 'forge', label: 'Use the forge', id: '' };
     if (Math.hypot(p.x, p.z) < 2.8) return { kind: 'hearth', label: 'Village works and bounties', id: '' };
     const post = m.stations.find((s) => dist(s.at, p) < 2.8);
+    if (w.chapter >= DEEP_FROM && !w.deep.now && dist(doorSpot(w), p) < 3.4) return { kind: 'door', label: 'Go below', id: String(deepest(w)) };
     if (post) return { kind: 'board', label: `Bounty board of ${post.land.station}`, id: post.land.key };
   }
   if (!best) return null;
@@ -352,6 +401,7 @@ function use(w: World, p: Player, u: Use) {
   else if (u.kind === 'give' && q) { delete q.carrier; completeQuest(w, q, p); }
   else if (u.kind === 'item') { w.stories[u.id].carrier = p.slot; emit(w, 'coin', p, { slot: p.slot }); emit(w, 'toast', p, { slot: p.slot, text: `Found it. Take it to ${byId(w, u.id)?.name}.` }); w.rev++; }
   else if (u.kind === 'chest') openChest(w, p, Number(u.id));
+  else if (u.kind === 'lamp') lightLamp(w, p, Number(u.id));
   else if (u.kind === 'pack' && p.pack) {
     p.coin += p.pack.coin; for (const r of RES) p.mats[r] += p.pack.mats[r];
     p.pack = null; emit(w, 'coin', p, { slot: p.slot }); w.rev++;
@@ -395,7 +445,12 @@ function wake(w: World, m: GameMap, p: Player) {
 /* ───────────── players ───────────── */
 
 /** The part of a player's movement a guest can work out for itself, without waiting for the host. */
-export function steer(m: GameMap, p: Player, i: Input, dt: number) {
+export function steer(w: World, p: Player, i: Input, dt: number) {
+  const m = makeMap(w.seed);
+  walkOn(m, p, i, dt);
+  return atGate(w, p);
+}
+function walkOn(m: GameMap, p: Player, i: Input, dt: number) {
   const len = Math.hypot(i.mx, i.mz), k = len > 1 ? 1 / len : 1;
   if (p.downT > 0) { p.moving = false; return; }
   if (p.leapT > 0) { move(m, p, p.dx * dt, p.dz * dt); p.moving = true; return; }
@@ -421,10 +476,19 @@ function penalty(w: World, p: Player) {
   if (w.players.length === 1) advanceTime(w, 0.5);
 }
 
+/** On the open road, with nothing about, you ride. Anything that needs your hands or your wits puts you back on your feet. */
+function ride(w: World, m: GameMap, p: Player, i: Input) {
+  if (!w.built.includes('stables')) return;
+  const busy = p.atkT > 0 || p.dodgeT > 0 || p.leapT > 0 || p.hurtT > 0 || !!(i.buttons & (Btn.Attack | Btn.Dodge)) || !p.moving;
+  const indoors = Math.hypot(p.x, p.z) < 30 || m.stations.some((s) => dist(s.at, p) < 13);
+  p.riding = !busy && !indoors && !foeNear(w, p, p.riding ? 11 : 19);
+}
+
 function updatePlayer(w: World, m: GameMap, p: Player, i: Input) {
   const pressed = i.buttons & ~p.prev; p.prev = i.buttons;
   p.atkCd -= TICK; p.dodgeCd -= TICK; p.hurtT -= TICK; p.invuln -= TICK; p.weakT -= TICK; p.chainT -= TICK; p.dodgeT -= TICK; p.potionT -= TICK;
-  for (let k = 0; k < p.cds.length; k++) p.cds[k] = Math.max(0, p.cds[k] - TICK);
+  if (p.shield > 0 && (p.shieldT -= TICK) <= 0) p.shield = 0;
+  for (let k = 0; k < SKILLS.length; k++) p.cds[k] = Math.max(0, (p.cds[k] ?? 0) - TICK);
   if (p.downT > 0) {
     p.leapT = 0;
     const helper = w.players.find((o) => o !== p && o.downT <= 0 && o.prev & Btn.Use && dist(o, p) < 2.6);
@@ -434,9 +498,7 @@ function updatePlayer(w: World, m: GameMap, p: Player, i: Input) {
     return;
   }
   if (pressed & Btn.Potion) drink(w, p);
-  if (pressed & Btn.Skill1) useSkill(w, m, p, 0);
-  if (pressed & Btn.Skill2) useSkill(w, m, p, 1);
-  if (pressed & Btn.Skill3) useSkill(w, m, p, 2);
+  [Btn.Skill1, Btn.Skill2, Btn.Skill3, Btn.Skill4, Btn.Skill5].forEach((b, k) => { if (pressed & b) useSkill(w, p, k); });
   if (pressed & Btn.Dodge && p.dodgeCd <= 0 && p.leapT <= 0) {
     const l = Math.hypot(i.mx, i.mz);
     p.dx = l > 0.2 ? i.mx / l : Math.sin(p.facing); p.dz = l > 0.2 ? i.mz / l : Math.cos(p.facing);
@@ -453,7 +515,11 @@ function updatePlayer(w: World, m: GameMap, p: Player, i: Input) {
     if (f) p.facing = Math.atan2(f.x - p.x, f.z - p.z);
     emit(w, 'swing', p, { slot: p.slot });
   }
-  steer(m, p, i, TICK);
+  if (steer(w, p, i, TICK) && (w.opened['gate:' + p.name] ?? 0) <= w.time) {
+    w.opened['gate:' + p.name] = w.time + 30 / DAY;
+    emit(w, 'toast', p, { slot: p.slot, text: `The mountains will not let you by. The Pale Regent holds them shut, for now. (Chapter ${PASSES})` });
+  }
+  ride(w, m, p, i);
   if (p.leapT > 0) { if ((p.leapT -= TICK) <= 0) land(w, p); }
   if (p.atkT > 0) {
     p.atkT -= TICK;
@@ -465,7 +531,7 @@ function updatePlayer(w: World, m: GameMap, p: Player, i: Input) {
   if (p.hp < p.max && !foeNear(w, p, 18)) p.hp = Math.min(p.max, p.hp + p.max * (Math.hypot(p.x, p.z) < 8 || m.stations.some((s) => dist(s.at, p) < 9) ? 0.14 : 0.015) * TICK);
   wake(w, m, p);
   const u = useTarget(w, p);
-  if (pressed & Btn.Use && u && u.kind !== 'talk' && u.kind !== 'revive' && u.kind !== 'forge' && u.kind !== 'hearth' && u.kind !== 'board') use(w, p, u);
+  if (pressed & Btn.Use && u && u.kind !== 'talk' && u.kind !== 'revive' && u.kind !== 'forge' && u.kind !== 'hearth' && u.kind !== 'board' && u.kind !== 'door') use(w, p, u);
 }
 
 /* ───────────── everyone else ───────────── */
@@ -478,10 +544,11 @@ function wander(w: World, m: GameMap, a: Actor, centre: Point, r: number, speed:
   if (nextRandom(w) < 0.004) { a.tx = centre.x + range(w, -r, r); a.tz = centre.z + range(w, -r, r); }
 }
 
-const zone = (w: World, at: Point, r: number, dur: number, damage: number, a: Actor, kind: 'slam' | 'arrow' = 'slam') =>
+const zone = (w: World, at: Point, r: number, dur: number, damage: number, a: Actor, kind: Zone['kind'] = 'slam') =>
   w.zones.push({ x: at.x, z: at.z, r, t: 0, dur, damage, kind, fx: a.x, fz: a.z, side: a.side, by: a.id });
 
-interface Ways { help: MobKind[]; cry: string; slam?: number; charge?: boolean; volley?: number }
+/** `shape` is how its volleys fall, if not scattered, and `sky` that they fall from above. `fierce` ones quicken as they are hurt. */
+interface Ways { help: MobKind[]; cry: string; slam?: number; charge?: boolean; volley?: number; shape?: Pattern; sky?: boolean; fierce?: boolean }
 /** How each of the old things fights. */
 const BOSS_WAYS: Record<BossKind, Ways> = {
   greyjaw: { help: ['wolf', 'wolf'], cry: 'Greyjaw howls for the pack!', charge: true },
@@ -492,12 +559,19 @@ const BOSS_WAYS: Record<BossKind, Ways> = {
   giant: { help: ['frostwolf', 'frostwolf'], cry: 'The Hoarfather whistles for his hounds!', charge: true, slam: 7, volley: 2 },
   drake: { help: ['imp', 'imp'], cry: 'Embers crawl out of the ground!', charge: true, slam: 6.5, volley: 5 },
   regent: { help: ['revenant', 'shade'], cry: 'The Regent calls his court!', charge: true, slam: 6.5, volley: 6 },
+  hart: { help: ['stag', 'stag'], cry: 'The Hart King stamps, and the herd answers!', charge: true, slam: 6.5, volley: 9, shape: 'line', fierce: true },
+  wreckback: { help: ['drowned', 'drowned', 'siren'], cry: 'The crews climb down off his back!', slam: 8, volley: 10, shape: 'ring', fierce: true },
+  roc: { help: ['harpy', 'harpy', 'harpy'], cry: 'Skarnhild screams for her brood!', charge: true, slam: 6.5, volley: 7, sky: true, fierce: true },
+  colossus: { help: ['sentry', 'wasp', 'wasp'], cry: 'The Foreman sounds the shift whistle!', slam: 8, volley: 13, shape: 'cross', fierce: true },
+  unlit: { help: ['voidling', 'voidling', 'seer'], cry: 'The dark comes apart, and every piece has teeth!', charge: true, slam: 7.5, volley: 8, sky: true, fierce: true },
 };
 
 /** Bosses keep to their ground, warn you of the big blows, and call for help when hurt. */
 function updateBoss(w: World, m: GameMap, a: Actor) {
   const foe = FOES[a.kind], ways = BOSS_WAYS[a.kind as BossKind];
-  const hard = a.max > foe.hp * 1.2 ? Math.sqrt(a.max / foe.hp) : 1;
+  const hard = a.might ?? (a.max > foe.hp * 1.2 ? Math.sqrt(a.max / foe.hp) : 1);
+  // The worse it is going for one of the far ones, the less it waits between.
+  const pause = ways.fierce ? 1 - 0.18 * (a.called ?? 0) : 1;
   let target: Player | undefined, td = foe.sight;
   for (const p of w.players) { if (p.downT > 0 || dist(p, a.home) > 30) continue; const d = dist(p, a); if (d < td) { td = d; target = p; } }
   if (!target) {
@@ -509,7 +583,11 @@ function updateBoss(w: World, m: GameMap, a: Actor) {
   const want = a.hp < a.max * 0.33 ? 2 : a.hp < a.max * 0.66 ? 1 : 0;
   if (want > (a.called ?? 0)) {
     a.called = want;
-    for (const k of ways.help) spawn(w, k, a, 5).angry = 30;
+    for (const k of ways.help) {
+      const o = spawn(w, k, a, 5); o.angry = 30;
+      if (a.lvl) grow(o, a.lvl, 0.6);
+      if (a.deep) o.deep = true;
+    }
     emit(w, 'boss', a, { text: ways.cry });
   }
   const swing = () => { a.state = 'windup'; a.act = 'swing'; a.t = foe.windup; a.facing = Math.atan2(target!.x - a.x, target!.z - a.z); };
@@ -517,21 +595,21 @@ function updateBoss(w: World, m: GameMap, a: Actor) {
   if ((a.cd ?? 0) <= 0) {
     a.facing = Math.atan2(target.x - a.x, target.z - a.z);
     const volley = () => {
-      a.act = 'volley'; a.state = 'windup'; a.t = 1; a.cd = 4;
+      a.act = 'volley'; a.state = 'windup'; a.t = 1; a.cd = 4 * pause;
       for (const p of w.players) if (p.downT <= 0 && dist(p, a) < 22) {
-        zone(w, p, 2.3, 1.2, foe.damage * 0.95 * hard, a);
-        for (let i = 0; i < ways.volley!; i++) zone(w, { x: p.x + range(w, -7, 7), z: p.z + range(w, -7, 7) }, 2.3, 1.2 + i * 0.15, foe.damage * 0.95 * hard, a);
+        const from = Math.atan2(p.x - a.x, p.z - a.z);
+        for (const q of marks(w, ways.shape ?? 'scatter', p, ways.volley! + (ways.shape ? 0 : 1), from)) zone(w, q, 2.3, 1.2 + q.wait, foe.damage * 0.95 * hard, a, ways.sky ? 'sky' : 'slam');
       }
     };
     // Charge: it marks where it is going, then goes there.
     if (ways.charge && td > 5 && td < 16 && (!ways.volley || nextRandom(w) < 0.55)) {
-      a.act = 'charge'; a.state = 'windup'; a.t = 0.8; a.cd = 4.5;
+      a.act = 'charge'; a.state = 'windup'; a.t = 0.8; a.cd = 4.5 * pause;
       a.tx = a.x + (target.x - a.x) * 1.3; a.tz = a.z + (target.z - a.z) * 1.3;
       zone(w, target, 1.8, 1, 0, a);
       return;
     }
     if (ways.slam && td < ways.slam + 0.6 && (!ways.volley || nextRandom(w) < 0.7)) {
-      a.act = 'slam'; a.state = 'windup'; a.t = 1.1; a.cd = 4.5;
+      a.act = 'slam'; a.state = 'windup'; a.t = 1.1; a.cd = 4.5 * pause;
       zone(w, a, ways.slam, 1.1, foe.damage * 1.45 * hard, a);
       return;
     }
@@ -553,7 +631,7 @@ function updateActor(w: World, m: GameMap, a: Actor) {
     const burn = (w.built.includes('palisade') && Math.hypot(a.x, a.z) < 44 ? 1.5 : 0) + (w.built.includes('brazier') && Math.hypot(a.x, a.z) < 34 ? 5 : 0);
     if (burn) { a.hp -= burn * TICK; if (a.hp <= 0) { a.hp = 0.01; hurtActor(w, a, 1, ''); return; } }
   }
-  const power = a.elite ? 1.4 : 1;
+  const power = mightOf(a), speed = foe.speed * (a.deep && w.deep.twist === 'swift' ? 1.3 : 1);
   if (a.state === 'charge') {
     const dx = a.tx - a.x, dz = a.tz - a.z, d = Math.hypot(dx, dz);
     if (d > 0.3) move(m, a, (dx / d) * 16 * TICK, (dz / d) * 16 * TICK, 0.8);
@@ -582,11 +660,11 @@ function updateActor(w: World, m: GameMap, a: Actor) {
   const goal = w.wave ? m.places.hearth : m.places.farm;
   const slowed = a.raid && w.built.includes('palisade') && dist(a, goal) < 20 ? 0.6 : 1;
   if (fights(a)) {
-    let target: Point | undefined, td = a.raid ? 8 : a.angry ? Math.max(foe.sight, 24) : foe.sight;
+    let target: Point | undefined, td = a.deep ? 60 : a.raid ? 8 : a.angry ? Math.max(foe.sight, 24) : foe.sight;
     let person = false;
     if (a.side !== 'village' || a.provoked) for (const p of w.players) { if (p.downT > 0 || p.invuln > 1.5) continue; const d = dist(p, a); if (d < td) { td = d; target = p; person = true; } }
     // Guards only chase so far from where they stand. Far monsters have no villagers to look for.
-    if (a.side === 'village' || a.raid || Math.hypot(a.x, a.z) < 110) for (const o of w.actors) { if (!enemies(a, o) || (a.side === 'village' && dist(o, a.post) > 24)) continue; const d = dist(o, a); if (d < td) { td = d; target = o; person = false; } }
+    if (!a.deep && (a.side === 'village' || a.raid || Math.hypot(a.x, a.z) < 110)) for (const o of w.actors) { if (!enemies(a, o) || (a.side === 'village' && dist(o, a.post) > 24)) continue; const d = dist(o, a); if (d < td) { td = d; target = o; person = false; } }
     // A waystone turns monsters away.
     if (target && person && !a.raid && m.stations.some((s) => dist(s.at, target!) < WARD)) target = undefined;
     if (target) {
@@ -600,7 +678,7 @@ function updateActor(w: World, m: GameMap, a: Actor) {
         // Something thrown is aimed where you are standing now.
         if (foe.ranged) zone(w, target, a.kind === 'archer' ? 1.1 : 1.6, 0.95, foe.damage * power, a, 'arrow');
         else if (foe.slams && (a.cd ?? 0) <= 0) { a.act = 'slam'; a.t = 1; a.cd = 5; zone(w, a, foe.reach + 0.6, 1, foe.damage * 1.4 * power, a); }
-      } else walk(m, a, target, foe.speed * slowed);
+      } else walk(m, a, target, speed * slowed);
       return;
     }
   } else {
@@ -637,7 +715,7 @@ function restock(w: World, m: GameMap) {
   const rows: [Kind, Point, number, number][] = [
     ['wolf', m.places.forest, isNight(w) ? 7 : 5, 11], ['bandit', m.places.camp, 4, 6],
     ['dire', deep, w.chapter >= 2 ? 3 : 0, 8], ['archer', m.places.quarry, w.chapter >= 2 ? 3 : 0, 9],
-    ['hollow', m.places.ruins, w.chapter >= 3 ? 6 : 0, 10],
+    ['hollow', m.places.ruins, w.chapter >= 3 && !w.deep.now ? 6 : 0, 10],
   ];
   for (const [kind, at, want, jitter] of rows) {
     if (w.actors.filter((a) => a.kind === kind && !a.dead && !a.persona && !a.raid && a.pack === undefined).length >= want) continue;
@@ -651,8 +729,10 @@ function restock(w: World, m: GameMap) {
 }
 /** The bands out in the lands: there when someone is coming, gone when nobody is near. */
 function stockCamps(w: World, m: GameMap) {
-  // Put away the ones far from everyone.
-  const gone = w.actors.filter((a) => a.pack !== undefined && !a.dead && !nearAnyone(w, a, 100) && !nearAnyone(w, a.home, 100));
+  const bands = new Map<number, Actor[]>();
+  for (const a of w.actors) if (a.pack !== undefined && !a.dead && !a.deep) bands.set(a.pack, [...(bands.get(a.pack) ?? []), a]);
+  // Put away the ones far from everyone, a whole band at a time.
+  const gone = [...bands.values()].filter((band) => !band.some((a) => nearAnyone(w, a, 100) || nearAnyone(w, a.home, 100))).flat();
   if (gone.length) {
     w.actors = w.actors.filter((a) => !gone.includes(a)); w.rev++;
     // A band that was only walked past was never cleared, so its camp has nothing to rest from.
@@ -660,9 +740,13 @@ function stockCamps(w: World, m: GameMap) {
   }
   const sought = hunted(w);
   for (const camp of m.camps) {
-    if (!campReady(w, camp, sought) || !nearAnyone(w, camp, 72) || nearAnyone(w, camp, CAMP_CLEAR) || w.actors.some((a) => a.pack === camp.id && !a.dead)) continue;
+    if (!campReady(w, camp, sought) || !nearAnyone(w, camp, 72) || nearAnyone(w, camp, CAMP_CLEAR)) continue;
+    // A rested camp makes up its numbers, whoever of the last band is still about.
+    const left = w.actors.filter((a) => a.pack === camp.id && !a.dead).map((a) => a.kind);
+    const gap = camp.kinds.filter((k) => { const i = left.indexOf(k); if (i >= 0) left.splice(i, 1); return i < 0; });
+    if (!gap.length) continue;
     const lead = nextRandom(w) < 0.14;
-    camp.kinds.forEach((kind, i) => {
+    gap.forEach((kind, i) => {
       const a = spawn(w, kind, camp, 4.5);
       a.pack = camp.id;
       if (lead && i === 0) { a.elite = true; a.max = a.hp = a.max * 3; a.name = `Grim ${a.name.toLowerCase()}`; }
@@ -681,16 +765,20 @@ function stockCamps(w: World, m: GameMap) {
 function raise(w: World, boss: BossKind, echo: boolean) {
   const a = spawn(w, boss, bossSpot(w, boss));
   if (boss === 'chief') a.name = `Chief ${freshName(w, new Set(w.actors.map((x) => x.name)), 'm')}`;
-  // More swords, more beast. And what comes back comes back stronger.
-  a.max = a.hp = Math.round(a.max * (1 + 0.6 * Math.max(0, w.players.length - 1)) * (echo ? 2 + Math.max(0, w.chapter - 3) * 0.5 : 1));
+  // What comes back comes back a match for whoever is waiting for it.
+  if (echo) grow(a, Math.max(FOES[boss].level + 2, ...w.players.map((p) => p.level)), 1.3);
+  // More swords, more beast.
+  a.max = a.hp = Math.round(a.max * (1 + 0.6 * Math.max(0, w.players.length - 1)));
   if (echo) a.name = `Echo of ${a.name}`;
 }
 function bossWatch(w: World) {
   const s = currentStep(w);
-  if (s?.k === 'boss' && !w.actors.some((a) => a.kind === s.boss)) raise(w, s.boss, false);
+  if (s?.k === 'boss' && !w.actors.some((a) => a.kind === s.boss && !a.deep)) raise(w, s.boss, false);
   // Old things do not stay down. Two days on, an echo stands where each one fell, for those who want another go.
   for (const [boss, when] of Object.entries(w.slain) as [BossKind, number][]) {
-    if (w.time - when < 2 || (s?.k === 'boss' && s.boss === boss) || w.actors.some((a) => a.kind === boss)) continue;
+    if (w.time - when < 2 || (s?.k === 'boss' && s.boss === boss) || w.actors.some((a) => a.kind === boss && !a.deep) || (boss === 'king' && w.deep.now)) continue;
+    // It lets you by the first time you go looking for the pass behind it.
+    if (s?.k === 'reach' && LANDS[s.land].far && LANDS[s.land - RING.length].boss === boss) continue;
     if (nearAnyone(w, bossSpot(w, boss), 60) && !nearAnyone(w, bossSpot(w, boss), 22)) raise(w, boss, true);
   }
 }
@@ -700,6 +788,7 @@ function bossWatch(w: World) {
 export const NIGHTS: Kind[][][] = [
   [['hollow', 'hollow', 'hollow', 'dire'], ['hollow', 'hollow', 'archer', 'archer', 'hollow'], ['hollow', 'hollow', 'hollow', 'hollow', 'dire', 'dire']],
   [['revenant', 'hollow', 'hollow', 'hollow', 'hollow'], ['revenant', 'revenant', 'shade', 'hollow', 'hollow'], ['revenant', 'revenant', 'revenant', 'shade', 'shade', 'hollow', 'hollow']],
+  [['voidling', 'voidling', 'shade', 'revenant'], ['voidling', 'voidling', 'voidling', 'seer', 'seer'], ['titan', 'voidling', 'voidling', 'seer', 'revenant', 'revenant']],
 ];
 export const WAVES = NIGHTS[0];
 const nightOf = (w: World) => { const s = currentStep(w); return s?.k === 'bell' ? NIGHTS[s.night] : NIGHTS[0]; };
@@ -738,9 +827,17 @@ function updateZones(w: World) {
     z.t += TICK;
     if (z.t < z.dur || !z.damage) continue;
     emit(w, z.kind === 'arrow' ? 'arrow' : 'slam', z, { id: z.kind, n: z.r, fx: z.fx, fz: z.fz });
-    if (z.kind === 'bolt') {
-      const p = w.players.find((q) => playerKey(q) === z.by);
-      if (p) for (const a of w.actors) if (hostileToPlayer(a) && dist(a, z) < z.r + (isBoss(a.kind) ? 0.9 : 0)) blow(w, p, a, 2.3);
+    if (z.kind === 'bolt' || z.kind === 'dawn') {
+      const p = w.players.find((q) => playerKey(q) === z.by), hit = z.kind === 'dawn' ? 6 : 2.3;
+      if (p) for (const a of w.actors) if (hostileToPlayer(a) && dist(a, z) < z.r + (isBoss(a.kind) ? 0.9 : 0)) blow(w, p, a, hit * channelOf(p));
+      // Morning is kind to those on the right side of it.
+      if (z.kind === 'dawn') for (const o of w.players) if (o.downT <= 0 && dist(o, z) < z.r + 4) o.hp = Math.min(o.max, o.hp + o.max * 0.2);
+      continue;
+    }
+    if (z.by === 'land') {
+      // The land does not take sides.
+      for (const p of w.players) if (dist(p, z) < z.r + 0.2) hurtPlayer(w, p, p.max * LAND_HARM, true);
+      for (const a of w.actors) if (!a.dead && a.side !== 'village' && !isBoss(a.kind) && dist(a, z) < z.r) { a.hp = Math.max(1, a.hp - a.max * LAND_HARM_BEASTS); a.hurtT = 0.25; }
       continue;
     }
     if (z.side !== 'village') for (const p of w.players) if (dist(p, z) < z.r + 0.3) hurtPlayer(w, p, z.damage);
@@ -777,7 +874,7 @@ function spread(w: World, m: GameMap) {
 function shoulder(w: World, m: GameMap) {
   for (const a of w.actors) {
     if (a.dead || !isBoss(a.kind)) continue;
-    const room = a.kind === 'greyjaw' || a.kind === 'broodmother' || a.kind === 'drake' ? 2.3 : a.kind === 'king' || a.kind === 'regent' || a.kind === 'giant' || a.kind === 'miremother' ? 1.8 : 1.5;
+    const room = ['wreckback', 'roc', 'hart', 'colossus'].includes(a.kind) ? 2.7 : a.kind === 'greyjaw' || a.kind === 'broodmother' || a.kind === 'drake' ? 2.3 : a.kind === 'unlit' || a.kind === 'king' || a.kind === 'regent' || a.kind === 'giant' || a.kind === 'miremother' ? 1.8 : 1.5;
     for (const p of w.players) {
       const dx = p.x - a.x, dz = p.z - a.z, d = Math.hypot(dx, dz);
       if (p.downT <= 0 && p.leapT <= 0 && d < room) move(m, p, (dx / (d || 1)) * (room - d), (d ? dz / d : 1) * (room - d));
@@ -805,7 +902,9 @@ export function step(w: World, inputs: Record<number, Input>) {
   if (w.wave && hour(w) > 0.97) w.time = day(w) + 0.97;
   for (const p of w.players) updatePlayer(w, m, p, inputs[p.slot] ?? NO_INPUT);
   for (const a of w.actors) updateActor(w, m, a);
+  weather(w, m);
   updateZones(w);
+  updateDeep(w);
   spread(w, m);
   shoulder(w, m);
   tower(w);

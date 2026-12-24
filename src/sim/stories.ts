@@ -9,7 +9,7 @@ export type Task =
   | { k: 'bring'; res: Res; n: number }
   | { k: 'hunt'; foe: MobKind; n: number }
   /** A lost thing: by a landmark in the valley, or out in one of the lands. */
-  | { k: 'fetch'; place: 'forest' | 'quarry' | 'ruins' | 'camp' | 'farm' | 'thorn' | 'mire' | 'frost' | 'cinder' | 'barrow'; item: string };
+  | { k: 'fetch'; place: 'forest' | 'quarry' | 'ruins' | 'camp' | 'farm' | 'thorn' | 'mire' | 'frost' | 'cinder' | 'barrow' | 'gold' | 'glass' | 'storm' | 'brass' | 'star'; item: string };
 
 export interface Part {
   ask: string; task: Task; remind: string; thanks: string; /** The chapter you must reach first. */ from: number;
@@ -196,6 +196,23 @@ const LATER: Part[][] = [
 ];
 TALES.forEach((t, i) => t.parts.push(...LATER[i]));
 
+/** And once more, when the mountains open. */
+const FURTHER: Part[][] = [
+  [{ from: 9, gift: gift(9, 3, 300), ask: 'They say there is a country where it is always harvest. He used to dream of that. Bring me something from its ground. Twelve pieces of amber.', task: { k: 'bring', res: 'amber', n: 12 }, remind: 'The Amberwold, behind the forest. Twelve.', thanks: 'There is a grain of barley in this one. Look. It never even sprouted. I shall put it on his stone.' }],
+  [{ from: 10, gift: gift(10, 3, 360), ask: 'Sirens! Real ones! I must know what they sing. Bring me the sheet music. They must have dropped it somewhere.', task: { k: 'fetch', place: 'glass', item: 'a page of wet music' }, remind: 'The Glass Shore. Do not hum along.', thanks: 'It is... “Three Ducks on a Pond”. They have been drowning people with “Three Ducks on a Pond”.' }],
+  [{ from: 9, gift: gift(9, 3, 300), ask: 'I bought the sheep. One sheep. Now I hear there are lions behind the forest. Ten.', task: { k: 'hunt', foe: 'lion', n: 10 }, remind: 'The Amberwold. Ten. She is called Forty-Two.', thanks: 'Forty-Two slept through the night. So did I. That is all. That is the whole of it.' }],
+  [{ from: 12, gift: gift(12, 3, 480), ask: 'I heard there are wasps made of brass. I would like to see that they are not suffering. Also, I would like twelve fewer of them.', task: { k: 'hunt', foe: 'wasp', n: 12 }, remind: 'The Brassworks. Twelve. I am sorry. I am sorry to them, too.', thanks: 'My bees did a little dance when you came up the path. I think they know.' }],
+  [{ from: 12, gift: gift(12, 3, 480), ask: 'My hands are done, lad. But a good brass hinge does not need hands like mine to hang it. Fourteen fittings, and I will teach the boy.', task: { k: 'bring', res: 'brass', n: 14 }, remind: 'The Brassworks. Fourteen.', thanks: 'He hung it straight, first try. I went outside for a bit. Dust in the air.' }],
+  [{ from: 11, gift: gift(11, 3, 420), ask: 'My sister wrote. She is up in the storm country, and she left word where only I would look. Could you be me, for an hour?', task: { k: 'fetch', place: 'storm', item: 'a letter in a hollow stone' }, remind: 'Stormcrag. Count the exits.', thanks: '“They bake bread here. Come and see.” ...I might. I might actually go and see.' }],
+  [{ from: 11, gift: gift(11, 3, 420), ask: 'I said one more watch. I lied. There are stone men walking on the high pass, and I know who trained the lad who stands there. Five of them.', task: { k: 'hunt', foe: 'golem', n: 5 }, remind: 'Stormcrag. Five golems. Go round them, not at them.', thanks: 'He is still up there? Thirty years? ...I should write to him. I should have written to him.' }],
+  [{ from: 10, gift: gift(10, 3, 360), ask: 'I have decided to come with you to the seaside. I have packed. I have unpacked. Four crabs, and I will definitely come next time.', task: { k: 'hunt', foe: 'crab', n: 4 }, remind: 'The Glass Shore. Bring me a shell? A small, empty one.', thanks: 'I went as far as the farms! By myself! There was a goose, and I stood my ground. Mostly.' }],
+  [{ from: 13, gift: gift(13, 4, 700), ask: 'The door I guarded was only ever a lid. I have read the oldest oath, and it names what is under every door. Six titans stand before it.', task: { k: 'hunt', foe: 'titan', n: 6 }, remind: 'Starfall. Six titans. They were set there to hold it in.', thanks: 'Then it knows we are coming. Good. I am tired of being the one who waits.' }],
+  [{ from: 13, gift: gift(13, 3, 900), ask: 'Fallen stars. Do you understand what a person could charge? Fourteen. I will say they are pebbles, if anyone asks.', task: { k: 'bring', res: 'star', n: 14 }, remind: 'Starfall. Fourteen pebbles.', thanks: 'I had a buyer. I had a very good buyer. I... gave one to the children. I do not know what is wrong with me.' }],
+  [{ from: 10, gift: gift(10, 3, 360), ask: 'Coral knits like bone. Imagine a splint that grows. Twelve branches, and do keep them wet.', task: { k: 'bring', res: 'coral', n: 12 }, remind: 'The Glass Shore. Twelve, in seawater.', thanks: 'It took! It took on the first try! You are out of the footnotes. You are in the title.' }],
+  [{ from: 11, gift: gift(11, 3, 420), ask: 'I said the last thing was the last thing. Then I heard you can catch lightning in glass. Sixteen pieces. Do not tell anyone I begged.', task: { k: 'bring', res: 'storm', n: 16 }, remind: 'Stormcrag. Sixteen stormglass.', thanks: 'HA! Did you see it jump? Did you SEE it? I am seventy-one years old and I have only just started!' }],
+];
+TALES.forEach((t, i) => t.parts.push(...FURTHER[i]));
+
 /* ───────────── the waystations ───────────── */
 
 interface Keeper { land: number; job: Job; g: 'f' | 'm'; traits: [string, string]; backstory: string; want: string; fear: string; hello: string; chat: string[]; after: string; parts: Part[]; reward: Tale['reward']; shop?: boolean }
@@ -286,6 +303,91 @@ TALES.push(...[
       { from: 8, gift: gift(8, 2, 200), ask: 'A tablet was carried off the great mound. Without it the whole chronicle is nonsense.', task: { k: 'fetch', place: 'barrow', item: 'a cracked stone tablet' }, remind: 'Among the far mounds.', thanks: '“Do not open.” Well. That explains a great deal.' },
       { from: 8, gift: gift(8, 3, 300), ask: 'I want samples. Eighteen of the old bones, for comparison.', task: { k: 'bring', res: 'bone', n: 18 }, remind: 'Eighteen.', thanks: 'Three hundred years of kings in one sack. They would be furious.' },
     ], reward: { perk: 'keen', coin: 100, text: 'Epitaphs: you strike true more often' } }),
+
+  /* Harrowmere */
+  keeper({ land: 5, job: 'smith', g: 'm', shop: true, traits: ['cheerful', 'patient'], want: 'to see snow, once', fear: 'the leaves running out', backstory: 'Has shod horses through eleven hundred autumns, by his own count, which he admits is loose.',
+    hello: 'Mind the leaves. We gave up sweeping. When? Autumn.', chat: ['Every morning the same leaf lands on my anvil. I have named him.', 'Lions go low in the grass. Watch for the bit that moves wrong.', 'The Hart was a good king. That is the trouble. He would not let the year go.'], after: 'It rained last night. Cold rain! I stood in it like a calf.',
+    parts: [{ from: 9, gift: gift(9, 2, 260), ask: 'Fourteen lumps of amber, and I will show you what a slow fire does to it.', task: { k: 'bring', res: 'amber', n: 14 }, remind: 'Fourteen amber. It sits on the ground like it was waiting.', thanks: 'See how it holds the light? That is a whole summer in there. Go on, hit something with it.' }], reward: { coin: 260, potions: 3, text: '260 coin and 3 draughts' } }),
+  keeper({ land: 5, job: 'farmer', g: 'f', traits: ['generous', 'bitter'], want: 'to bring in one last harvest', fear: 'the drumming', backstory: 'Has cut the same field every day for longer than she will say, and it is always ripe again by morning.',
+    hello: 'If you can hold a scythe, you can stay. If you cannot, hold a sack.', chat: ['A harvest that never ends is only a chore.', 'When the ground drums, go sideways. Not back. Sideways.', 'I had a daughter who wanted to see spring. I told her soon.'], after: 'The field stayed cut. I sat in the stubble and laughed till I hiccuped.',
+    parts: [
+      { from: 9, gift: gift(9, 2, 260), ask: 'The stags are trampling what I cut. Twelve of them, and I might get to the end of a row.', task: { k: 'hunt', foe: 'stag', n: 12 }, remind: 'Twelve stags. They drop their heads before they come.', thanks: 'A whole row. I had forgotten what the far fence looks like.' },
+      { from: 9, gift: gift(9, 3, 400), ask: 'My daughter’s straw doll went under the herd. She left it so I would have to come and find her. I never dared look.', task: { k: 'fetch', place: 'gold', item: 'a straw doll' }, remind: 'Out in the tall grass.', thanks: 'There is a note in it. “Gone to look for spring. Follow when you are done.” ...I think I am done.' },
+    ], reward: { perk: 'titan', coin: 120, text: 'Harvest Back: 6% more health' } }),
+  keeper({ land: 5, job: 'guard', g: 'f', traits: ['proud', 'loyal'], want: 'to be released from her oath', fear: 'the king remembering her', backstory: 'Captain of the Hart King’s riders, until the king grew antlers and the riders grew hooves.',
+    hello: 'You walk like someone who has killed a king before. Good.', chat: ['Those stags had names. I know every one of them.', 'He charges, then he stamps. The gap between is yours.', 'He only wanted one more week. Have you never wanted one more week?'], after: 'He looked relieved. I shall choose to remember it that way.',
+    parts: [
+      { from: 9, gift: gift(9, 3, 400), ask: 'The lions followed us out of the south, and they are fat on my riders. Twelve.', task: { k: 'hunt', foe: 'lion', n: 12 }, remind: 'Twelve lions. Put your back to a tree.', thanks: 'My riders can graze in peace. It is not the retirement I promised them.' },
+      { from: 10, gift: gift(10, 3, 460), ask: 'Somewhere out there is the horn that calls them home. If they can hear it, perhaps they will remember how to stand up.', task: { k: 'fetch', place: 'gold', item: 'a silver hunting horn' }, remind: 'Where the grass is tallest.', thanks: 'One of them looked round. Only one. That is one more than yesterday.' },
+    ], reward: { perk: 'hunter', coin: 150, text: 'Rider’s Eye: you hit great foes harder' } }),
+
+  /* Gullhaven */
+  keeper({ land: 6, job: 'trader', g: 'f', shop: true, traits: ['sly', 'cheerful'], want: 'a ship that floats', fear: 'owing the sea', backstory: 'Sells what washes up, and is careful never to ask it where it came from.',
+    hello: 'Welcome to the beach! Everything is salvage. Including the building. Including, technically, me.', chat: ['That was a figurehead. Now it is a coat stand. Everyone finds work here.', 'If somebody sings to you from the water, they are not selling anything good.', 'Eleven ships on his back, Old Wreckback. Twelve, if you count the rowing boat.'], after: 'They are all just lying there! Eleven wrecks! I have not slept. I have an inventory to do.',
+    parts: [{ from: 10, gift: gift(10, 2, 320), ask: 'Coral is money where I come from. Fourteen branches, and I will let you see the back room.', task: { k: 'bring', res: 'coral', n: 14 }, remind: 'Fourteen coral. The pink sort. All right, any sort.', thanks: 'Beautiful. The back room is also the front room. But have this!' }], reward: { coin: 400, potions: 3, text: '400 coin and 3 draughts' } }),
+  keeper({ land: 6, job: 'healer', g: 'm', traits: ['devout', 'lonely'], want: 'to bury the crew of the Merrily', fear: 'hearing them knock', backstory: 'Ship’s surgeon of the Merrily, and the only one who learned to swim.',
+    hello: 'Sit out of the wind. If anyone asks whether I am still aboard, you have not seen me.', chat: ['They come up at the turn of the tide and line up for their biscuits.', 'I treat sunburn, mostly. And drowning, but it is late for that.', 'Salt keeps things. It is not always a favour.'], after: 'Nobody knocked last night. I had made biscuits. I ate them myself, for the crew.',
+    parts: [
+      { from: 10, gift: gift(10, 2, 320), ask: 'Fourteen of my shipmates are still walking about out there. Give them their shore leave.', task: { k: 'hunt', foe: 'drowned', n: 14 }, remind: 'Fourteen sailors. They were good lads, dry.', thanks: 'Fourteen hammocks, empty. Thank you. I will say something for each.' },
+      { from: 10, gift: gift(10, 3, 480), ask: 'The ship’s bell went down with the captain. They will not rest until it is rung to end the watch.', task: { k: 'fetch', place: 'glass', item: 'a green ship’s bell' }, remind: 'Among the wrecks.', thanks: 'Eight bells. End of the watch. ...Did you hear feet? Going away? So did I.' },
+    ], reward: { perk: 'leech', potions: 3, text: 'Sea Surgeon’s Trick: kills heal you' } }),
+  keeper({ land: 6, job: 'woodcutter', g: 'm', traits: ['curious', 'brave'], want: 'to map the shore before it moves', fear: 'the warm pools', backstory: 'A mapmaker whose maps are always right for about a week.',
+    hello: 'Stand still, you are my scale.', chat: ['The pools breathe. If the sand bubbles, the ring is about to go up.', 'I drew an island on Tuesday. It got up and left. It had legs.', 'The anvil crabs shut both claws at once. Do be elsewhere.'], after: 'It has stayed put for three days. I may use ink.',
+    parts: [
+      { from: 10, gift: gift(10, 2, 320), ask: 'The sirens have been singing my survey poles into the sea. Ten of them, please, and in no particular key.', task: { k: 'hunt', foe: 'siren', n: 10 }, remind: 'Ten sirens. Hum something of your own.', thanks: 'Oh, the quiet. I can hear my pencil.' },
+      { from: 11, gift: gift(11, 3, 540), ask: 'Six of the big crabs are marked on my map as hills. It is embarrassing.', task: { k: 'hunt', foe: 'crab', n: 6 }, remind: 'Six hills. With claws.', thanks: 'Flat! As drawn! You have made cartography possible.' },
+    ], reward: { perk: 'focus', coin: 160, text: 'Steady Hand: your skills return sooner' } }),
+
+  /* Kitesrest */
+  keeper({ land: 7, job: 'smith', g: 'f', shop: true, traits: ['hot-headed', 'brave'], want: 'to forge with lightning, on purpose', fear: 'nothing, which worries the others', backstory: 'Moved up here for the lightning. Has been struck nine times and describes each one fondly.',
+    hello: 'Tie yourself to something! Good! What are you buying!', chat: ['Nine times! The fifth was the best. I could taste the colour blue.', 'Golems are only weather that sat down.', 'If your hair stands up, do not stop to admire it.'], after: 'Clear sky. Clear! What am I supposed to do with that?',
+    parts: [{ from: 11, gift: gift(11, 2, 380), ask: 'Fourteen pieces of stormglass. It is what lightning leaves when it is in a hurry.', task: { k: 'bring', res: 'storm', n: 14 }, remind: 'Fourteen stormglass. If it hums, it is fresh.', thanks: 'Listen to it! It wants to go off! Here, carry this, away from the building!' }], reward: { coin: 460, potions: 3, text: '460 coin and 3 draughts' } }),
+  keeper({ land: 7, job: 'farmer', g: 'm', traits: ['timid', 'curious'], want: 'to fly a kite past the clouds', fear: 'heights', backstory: 'Keeps the kites that tell the pass what the weather is about to do, from as near the ground as he can.',
+    hello: 'Do not stand by the edge. Or near where the edge is. Or up.', chat: ['Red kite means storm. Blue kite means storm. I am running low on meanings.', 'The harpies cut the strings. They know what they are doing. They giggle.', 'She nests at the top. I have seen the nest. There is a barn in it.'], after: 'I let out all the string. All of it. It went up, and nothing ate it.',
+    parts: [
+      { from: 11, gift: gift(11, 2, 380), ask: 'Fourteen harpies, and I might get a kite back in one piece.', task: { k: 'hunt', foe: 'harpy', n: 14 }, remind: 'Fourteen. Step off the marked ground.', thanks: 'Look! It is still up there! Hello, Gerald!' },
+      { from: 11, gift: gift(11, 3, 560), ask: 'My best kite went over the far crags. It was my brother’s. He let go of the string and I... it is why I do not like edges.', task: { k: 'fetch', place: 'storm', item: 'a torn yellow kite' }, remind: 'Where the wind drops things.', thanks: 'It only wants a stitch. So do I, I expect. Thank you.' },
+    ], reward: { perk: 'swift', coin: 180, text: 'Tailwind: you move faster' } }),
+  keeper({ land: 7, job: 'guard', g: 'm', traits: ['patient', 'proud'], want: 'to stand one hour without rain', fear: 'rust', backstory: 'Has guarded the high pass for thirty years against an army that went home after two.',
+    hello: 'Halt. Sorry. I do not get to say it often.', chat: ['Nobody told me the war ended. I worked it out. I like the post.', 'The golems line up at dawn. I think they think I am their captain.', 'She will drop on you from above. The shadow comes first. Trust the shadow.'], after: 'An hour. A whole dry hour. I did not know what to do, so I stood there. It was perfect.',
+    parts: [
+      { from: 11, gift: gift(11, 3, 560), ask: 'Eight of the golems have forgotten which side they are on. I have tried shouting.', task: { k: 'hunt', foe: 'golem', n: 8 }, remind: 'Eight golems. Be patient with them. Then do not be.', thanks: 'They fell in good order. I saluted. It seemed right.' },
+      { from: 12, gift: gift(12, 3, 640), ask: 'My relief was due twenty-eight years ago. If he fell on the way, his orders fell with him. I should like to know I was not forgotten.', task: { k: 'fetch', place: 'storm', item: 'a sealed order tube' }, remind: 'Somewhere below the high crags.', thanks: '“Stand down, with thanks.” Well. ...I believe I will stay on. But it is good to have been thanked.' },
+    ], reward: { perk: 'stone', coin: 180, text: 'Long Watch: you take less harm' } }),
+
+  /* Cogwell */
+  keeper({ land: 8, job: 'smith', g: 'f', shop: true, traits: ['patient', 'sly'], want: 'to find the off switch', fear: 'finding out there is not one', backstory: 'Third-shift engineer. The shift began before her grandmother was born.',
+    hello: 'Clock in or clear off. That was a joke. They used to like that one.', chat: ['The wasps carry messages. Every one of them says “behind schedule”.', 'We never knew what it was making. We asked once. That was the last staff meeting.', 'The Foreman is not cruel. Nobody ever told him the day was over.'], after: 'I pulled the big lever and everything went quiet. Then I went home. I had to ask where it was.',
+    parts: [{ from: 12, gift: gift(12, 2, 440), ask: 'Fourteen good brass fittings and I can rig the vents to whistle before they blow. Ish.', task: { k: 'bring', res: 'brass', n: 14 }, remind: 'Fourteen brass. Check it is not still attached to anybody.', thanks: 'That will do nicely. Take this. It fell off something important.' }], reward: { coin: 540, potions: 3, text: '540 coin and 3 draughts' } }),
+  keeper({ land: 8, job: 'healer', g: 'f', traits: ['generous', 'curious'], want: 'to teach one machine to stop', fear: 'that she is one', backstory: 'Woke up in the infirmary of the Brassworks with no memory and very steady hands.',
+    hello: 'Hold still. Your pulse is uneven. Oh, they are all like that? How do you stand it?', chat: ['I do not sleep. I assumed that was the coffee. I do not drink coffee.', 'A sentry held a door for me once. I think about that a good deal.', 'Steam comes up in a cross. Stand in the corners, never the lines.'], after: 'I found my own plans in his office. I have decided they are only a suggestion.',
+    parts: [
+      { from: 12, gift: gift(12, 2, 440), ask: 'The wasps are wound too tight. It hurts them, I think. Fourteen.', task: { k: 'hunt', foe: 'wasp', n: 14 }, remind: 'Fourteen. Quickly, if you can. They are quick.', thanks: 'They stopped so gently. Did you see? Like someone setting down a cup.' },
+      { from: 12, gift: gift(12, 3, 660), ask: 'There is a music box somewhere on the floor. I know the tune, and I do not know how I know it.', task: { k: 'fetch', place: 'brass', item: 'a dented music box' }, remind: 'It would be with the lost things.', thanks: 'There is a name inside the lid. It is not a serial number. It is a name.' },
+    ], reward: { perk: 'channel', potions: 3, text: 'Steady Hands: your skills hit harder' } }),
+  keeper({ land: 8, job: 'trader', g: 'm', traits: ['greedy', 'hot-headed'], want: 'eighty years of back pay', fear: 'the time clock', backstory: 'Shop steward of a union of one. Has been on strike since before the strike.',
+    hello: 'Do not cross the line! There is a line. I drew it. You are standing on it.', chat: ['Eight hours! That was the agreement! Eight hours, and then the doors locked.', 'Sentries hit like a closing gate. Wait for the hiss.', 'I have a list of grievances. It is now a book. It is now two.'], after: 'He signed it! Before he fell over, his hand came down on the paper. That is a signature. I have a lawyer. I am the lawyer.',
+    parts: [
+      { from: 12, gift: gift(12, 3, 660), ask: 'Ten sentries. Strikebreakers, every one. I have asked them nicely to join.', task: { k: 'hunt', foe: 'sentry', n: 10 }, remind: 'Ten sentries. Solidarity!', thanks: 'The picket line holds! Have the hardship fund. I was the hardship.' },
+      { from: 13, gift: gift(13, 3, 760), ask: 'The old wage book is out there. It proves everything. It also proves I was late once, so only read the first half.', task: { k: 'fetch', place: 'brass', item: 'a locked wage book' }, remind: 'He will have dropped it somewhere he could keep an eye on it.', thanks: 'Eighty years, with interest! They owe me... the building. They owe me the building.' },
+    ], reward: { perk: 'edge', coin: 400, text: 'Fair Day’s Work: you hit harder' } }),
+
+  /* The Orrery */
+  keeper({ land: 9, job: 'trader', g: 'f', shop: true, traits: ['curious', 'patient'], want: 'to count the stars that are left', fear: 'the number getting smaller', backstory: 'Keeps the great brass model of the sky, and takes a bead off it whenever one goes out.',
+    hello: 'You are standing on Tuesday. Everything here is a calendar. Do come in.', chat: ['Four thousand and eleven. It was four thousand and twelve this morning.', 'It does not hate the stars. It is hungry, and they are bright.', 'The lamps were ours once. Every one lit is one it cannot see past.'], after: 'Four thousand and twelve. I put the bead back. I checked it eleven times. Four thousand and twelve.',
+    parts: [{ from: 13, gift: gift(13, 2, 520), ask: 'Fallen stars go cold if you leave them lying. Bring me sixteen while they are still warm.', task: { k: 'bring', res: 'star', n: 16 }, remind: 'Sixteen starmetal. They ring a little, if you listen.', thanks: 'They remember the way up, you know. They only need the string. Here, you have earned a look at the good shelf.' }], reward: { coin: 700, potions: 4, text: '700 coin and 4 draughts' } }),
+  keeper({ land: 9, job: 'guard', g: 'm', traits: ['brave', 'bitter'], want: 'to stand in front of it once more', fear: 'forgetting the light', backstory: 'Last of the Lamplighters. There were a hundred. He carries their matches.',
+    hello: 'You lit some, on the way here. I saw them come up over the mountains one at a time. I had to sit down.', chat: ['It is not evil. Neither is a hole. You still fence it off.', 'The seers are blind because they looked. So do not look.', 'When everything goes dark, run at the dark. It does not expect that.'], after: 'A hundred matches. I used one, tonight, to light a pipe. They would have laughed.',
+    parts: [
+      { from: 13, gift: gift(13, 3, 780), ask: 'Fourteen voidlings. Each one is a bit of night with nobody holding it. Put them out.', task: { k: 'hunt', foe: 'voidling', n: 14 }, remind: 'Fourteen. Keep a wall behind you.', thanks: 'The night looks thinner already. You can see through it in places.' },
+      { from: 13, gift: gift(13, 4, 1000), ask: 'The first match is out there. The one that lit the first lamp. My captain dropped it when she fell, and I ran. I would like to stop running.', task: { k: 'fetch', place: 'star', item: 'a burnt silver match' }, remind: 'Where the ground is darkest.', thanks: 'Still warm. She always said it would be. ...Take this. It was hers. I am only the one who kept it dry.' },
+    ], reward: { perk: 'bulwark', coin: 240, text: 'Lamplighter’s Oath: your wards hold longer against harm' } }),
+  keeper({ land: 9, job: 'healer', g: 'f', traits: ['devout', 'cheerful'], want: 'to hear the stars sing in tune', fear: 'the quiet between them', backstory: 'Was struck by a falling star at the age of six, and has been in a very good mood since.',
+    hello: 'Shh! That one is about to do a solo.', chat: ['They hum in fifths. The big one is always flat.', 'If the ground glitters where you stand, that is not a compliment. Move.', 'It ate the loudest one first. We have not had a decent bass line in years.'], after: 'Did you hear that? Down in the low notes? One of them has started again.',
+    parts: [
+      { from: 13, gift: gift(13, 3, 780), ask: 'The seers are teaching the little stars to be silent. Twelve of them. It is terribly rude.', task: { k: 'hunt', foe: 'seer', n: 12 }, remind: 'Twelve seers. Cover your ears, they do not shout.', thanks: 'There! A whole chord! I could kiss you. I will not. The star says do not.' },
+      { from: 13, gift: gift(13, 4, 1000), ask: 'The titans were statues, before. They held the sky up in the old temple. Six of them, so the rest can go back to standing.', task: { k: 'hunt', foe: 'titan', n: 6 }, remind: 'Six titans. Both arms up means go away.', thanks: 'They looked so tired. Now they look like stone, which is resting, for stone.' },
+    ], reward: { perk: 'keen', potions: 4, text: 'Perfect Pitch: you strike true more often' } }),
 ]);
 
 /** What the villagers have to say once the valley is safe and the lands have opened. By chapter, from the fourth. */
@@ -295,5 +397,10 @@ export const LANDS_NEWS = [
   'Snow on the far peaks, and something up there walking around in it.',
   'The wind from past the river tastes of ash.',
   'The old stones beyond the ruins are lit at night. Somebody has to go and ask them to stop.',
-  'You have been everywhere. Sit, and tell me which of it was worst.',
+  'The mountains groaned all night, and this morning there was a gap in them. Behind the forest. There are leaves blowing out of it. Orange ones.',
+  'There is sand on the farm road. Warm sand. Nobody here has ever seen a beach, so nobody knows whose it is.',
+  'Thunder over the quarry, and not a cloud. I have started keeping my washing indoors.',
+  'If you put your ear to the ground past the bandit camp, it ticks.',
+  'A star fell last night. Then another. I used to make wishes. Now I count.',
+  'You can see the lamps from here, on a clear night. A string of them, all along the mountains. The children have given them names.',
 ];

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Guest, Host, tidy } from '../src/net/coop';
 import { addPlayer, createWorld } from '../src/sim/world';
-import { NO_INPUT } from '../src/sim/types';
+import { ALL_BUTTONS, NO_INPUT } from '../src/sim/types';
 
 function pair(name = 'Bo', version = 'a', guestVersion = version) {
   const w = createWorld('EMB2-7KQ4M'); addPlayer(w, 0, 'Ash');
@@ -44,7 +44,7 @@ describe('co-op', () => {
     expect(why).toBe('old'); expect(w.players).toHaveLength(1);
   });
   it('trusts nothing a guest sends', () => {
-    expect(tidy({ mx: 99, mz: NaN, buttons: 255 })).toEqual({ mx: 1, mz: 0, buttons: 127 });
+    expect(tidy({ mx: 99, mz: NaN, buttons: 4095 })).toEqual({ mx: 1, mz: 0, buttons: ALL_BUTTONS });
     const { w, host, flush } = pair('<img src=x>');
     flush();
     expect(w.players[1].name).not.toMatch(/[<>]/);

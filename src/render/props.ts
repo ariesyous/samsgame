@@ -3,7 +3,7 @@ import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import '@babylonjs/core/Meshes/instancedMesh';
 import type { Scene } from '@babylonjs/core/scene';
-import type { GameMap } from '../sim/gen';
+import { type GameMap, landAt } from '../sim/gen';
 import { chestShut, towerSpot } from '../sim/rpg';
 import { waystones } from '../sim/world';
 import { type Node, type Player, type Point, type World, type Zone } from '../sim/types';
@@ -19,6 +19,9 @@ export class Props {
   private rings: AbstractMesh[] = []; private cores: AbstractMesh[] = []; private arrows: AbstractMesh[] = []; private balls: AbstractMesh[] = [];
   private chest: Mesh; private opened: Mesh; private ball: Mesh;
   private chests: { shut: AbstractMesh; open: AbstractMesh }[] = [];
+  private lampOff: Mesh; private lampOn: Mesh; private lamps: { off: AbstractMesh; on: AbstractMesh; x: number; z: number }[] = [];
+  private star: Mesh; private bolt: Mesh; private jet: Mesh; private glory: Mesh; private falling: AbstractMesh[] = []; private bolts: AbstractMesh[] = []; private jets: AbstractMesh[] = []; private glories: AbstractMesh[] = [];
+  private bubble: Mesh; private bubbles: AbstractMesh[] = [];
   private stones: { key: string; mesh: Mesh | null; lit: boolean; x: number; z: number }[] = [];
   private fixed: Mesh | null = null; private works: Mesh | null = null; private built = '';
   private map: GameMap | null = null; private world: World | null = null;
@@ -39,7 +42,25 @@ export class Props {
       obsidian: make('n.obsidian', new Geo(ink).box(0, 0.5, 0, 0.5, 1.0, 0.44, 0x2a2038, { taper: 0.25, rz: 0.12 }).box(0.4, 0.3, 0.16, 0.3, 0.62, 0.3, 0x3a2a50, { taper: 0.25, rz: -0.4 }).box(-0.36, 0.28, -0.14, 0.28, 0.56, 0.28, 0x1c1628, { taper: 0.25, rz: 0.5 }).box(0.02, 0.62, 0.24, 0.06, 0.34, 0.03, 0xd88aff, { glow: true, ink: 0 }).box(0, 0.06, 0, 0.9, 0.08, 0.8, 0xff7a2a, { glow: true, ink: 0 })),
       bone: make('n.bone', new Geo(ink).ball(0, 0.16, 0, 0.68, 0.18, 0.62, 0x5f6a62, { n: 7 }).box(-0.1, 0.44, 0, 1.1, 0.14, 0.14, 0xeadfb8, { rz: 0.35 }).box(0.12, 0.36, 0.2, 0.9, 0.12, 0.12, 0xeadfb8, { rz: -0.25, ry: 0.9 }).ball(0.3, 0.52, -0.2, 0.26, 0.24, 0.28, 0xf2ead0, { n: 6 }).box(0.24, 0.54, 0.05, 0.07, 0.07, 0.03, 0x8affd0, { glow: true, ink: 0 }).box(0.4, 0.54, 0.05, 0.07, 0.07, 0.03, 0x8affd0, { glow: true, ink: 0 })),
       shard: make('n.shard', new Geo(ink).cyl(0, 0.55, 0, 0.26, 0, 1.1, 5, 0xb48aff, { glow: true }).cyl(0.34, 0.3, 0.1, 0.16, 0, 0.66, 5, 0x8a6ae0, { glow: true, rz: -0.4 }).cyl(-0.3, 0.26, -0.1, 0.15, 0, 0.55, 5, 0x9a7aff, { glow: true, rz: 0.45 }).ball(0, 0.08, 0, 0.55, 0.14, 0.5, 0x4a4658, { n: 6 })),
+      amber: make('n.amber', new Geo(ink).ball(0, 0.46, 0, 0.46, 0.54, 0.42, 0xffb020, { n: 6, glow: true }).ball(0.46, 0.24, 0.16, 0.26, 0.28, 0.24, 0xffd060, { n: 6, glow: true }).ball(-0.4, 0.22, -0.1, 0.24, 0.26, 0.24, 0xe08a18, { n: 6 }).box(0, 0.44, 0.38, 0.14, 0.05, 0.06, 0x5a3018, { ink: 0 }).cyl(0, 0.1, 0, 0.72, 0.6, 0.2, 7, 0x6a4a34)),
+      coral: make('n.coral', new Geo(ink).cyl(0, 0.5, 0, 0.14, 0.2, 1.0, 5, 0xff7f86).cyl(0.26, 0.62, 0, 0.1, 0.15, 0.62, 5, 0xff9aa0, { rz: -0.7 }).cyl(-0.26, 0.5, 0.06, 0.1, 0.15, 0.6, 5, 0xff7f86, { rz: 0.7 }).cyl(0.08, 0.36, 0.3, 0.09, 0.14, 0.6, 5, 0xffb0b4, { rx: 0.8 }).ball(0.44, 0.9, 0, 0.13, 0.13, 0.13, 0xffe0d8, { n: 5, glow: true, ink: 0 }).ball(-0.46, 0.76, 0.06, 0.12, 0.12, 0.12, 0xffe0d8, { n: 5, glow: true, ink: 0 }).ball(0, 0.06, 0, 0.62, 0.16, 0.56, 0xd8ccb0, { n: 6 })),
+      storm: make('n.storm', new Geo(ink).box(0, 0.62, 0, 0.3, 1.24, 0.24, 0x6fb4ff, { taper: 0.2, rz: 0.1, glow: true }).box(0.32, 0.4, 0.1, 0.2, 0.8, 0.18, 0xbfe0ff, { taper: 0.2, rz: -0.45, glow: true }).box(-0.3, 0.34, -0.06, 0.2, 0.7, 0.18, 0x4a86d8, { taper: 0.2, rz: 0.55 }).box(0.06, 0.24, 0.32, 0.16, 0.5, 0.14, 0x9ad0ff, { taper: 0.2, rx: 0.5, glow: true }).ball(0, 0.06, 0, 0.66, 0.16, 0.6, 0x4a5262, { n: 6 })),
+      brass: make('n.brass', new Geo(ink).cyl(0, 0.44, 0, 0.5, 0.5, 0.2, 8, 0xd99a48, { rx: 1.2 }).cyl(0, 0.46, 0.06, 0.18, 0.18, 0.26, 6, 0x6a4a2c, { rx: 1.2 }).cyl(0.5, 0.22, 0.12, 0.13, 0.13, 0.9, 6, 0xb07a3c, { rz: 1.3, ry: 0.4 }).cyl(-0.44, 0.16, 0.2, 0.28, 0.28, 0.14, 7, 0x58a48c, { rx: 0.3 }).box(-0.1, 0.1, -0.4, 0.44, 0.2, 0.3, 0xb07a3c, { ry: 0.7 })),
+      star: make('n.star', new Geo(ink).ball(0, 0.5, 0, 0.42, 0.42, 0.42, 0xfff2b0, { n: 5, glow: true }).cyl(0.36, 0.72, 0, 0.18, 0, 0.7, 4, 0xc79bff, { glow: true, rz: -0.9 }).cyl(-0.34, 0.66, 0.1, 0.17, 0, 0.64, 4, 0xe0c0ff, { glow: true, rz: 1.0 }).cyl(0, 0.96, -0.1, 0.18, 0, 0.66, 4, 0xfff2b0, { glow: true }).ball(0, 0.06, 0, 0.8, 0.16, 0.76, 0x3a2e60, { n: 7 })),
     };
+    const post = 0x5a5668, glass = 0x3a3a4c;
+    const lamp = (lit: boolean) => {
+      const g = new Geo(ink).cyl(0, 0.2, 0, 1.0, 0.8, 0.4, 8, 0x7a7888).cyl(0, 1.9, 0, 0.2, 0.14, 3.2, 6, post).cyl(0, 3.55, 0, 0.3, 0.56, 0.3, 6, post).cyl(0, 4.15, 0, 0.44, 0.54, 0.9, 6, lit ? 0xffd34d : glass, { glow: lit }).cyl(0, 4.85, 0, 0.72, 0.1, 0.56, 6, post).ball(0, 5.24, 0, 0.14, 0.14, 0.14, lit ? 0xfff2b0 : post, { n: 5, glow: lit });
+      if (lit) g.box(0, 4.15, 0, 0.36, 0.7, 0.36, 0xffffff, { glow: true, ink: 0, ry: 0.78 });
+      return g;
+    };
+    this.lampOff = make('lamp.off', lamp(false)); this.lampOn = make('lamp.on', lamp(true));
+    this.star = make('star.fall', new Geo(0).ball(0, 0, 0, 0.55, 0.55, 0.55, 0xfff2b0, { n: 6, glow: true }).cyl(0, 1.9, 0, 0.42, 0, 3.4, 5, 0xc79bff, { glow: true }).box(0, 0, 0, 0.75, 0.75, 0.75, 0xffd878, { glow: true, rx: 0.8, rz: 0.8 }));
+    // Three crooked lengths, thin at the bottom.
+    this.bolt = make('bolt', new Geo(0).box(0.5, 9.6, 0, 0.42, 5.4, 0.42, 0xdcf0ff, { glow: true, rz: 0.3 }).box(0.36, 5.1, 0, 0.34, 4.6, 0.34, 0xffffff, { glow: true, rz: -0.36 }).box(0.42, 1.6, 0, 0.24, 3.6, 0.24, 0xdcf0ff, { glow: true, rz: 0.26 }));
+    this.jet = make('jet', new Geo(0).cyl(0, 0.5, 0, 0.26, 0.5, 1, 7, 0xffffff, { glow: true }).ball(0, 1, 0, 0.62, 0.24, 0.62, 0xffffff, { n: 7, glow: true }));
+    this.glory = disc(scene, 'glory'); this.glory.material = flat(scene, 1, 0.86, 0.35, 0.4); this.glory.isVisible = false;
+    this.bubble = new Geo(0).ball(0, 0, 0, 1, 1.15, 1, 0xffffff, { n: 10 }).build('ward', scene); this.bubble.material = flat(scene, 1, 0.82, 0.3, 0.26); this.bubble.isVisible = false;
     this.warn = disc(scene, 'warn'); this.warn.material = flat(scene, 0.95, 0.15, 0.1, 0.3); this.warn.isVisible = false;
     this.fill = disc(scene, 'fill'); this.fill.material = flat(scene, 1, 0.3, 0.15, 0.42); this.fill.isVisible = false;
     const lid = 0x9a6a3a, band = 0xf6bf26;
@@ -65,6 +86,11 @@ export class Props {
       for (const m of [shut, open]) { m.position.set(c.x, 0, c.z); m.rotation.y = Math.atan2(-c.x, -c.z); }
       return { shut, open };
     });
+    this.lamps = map.lamps.map((l, i) => {
+      const off = this.lampOff.createInstance('lo' + i), on = this.lampOn.createInstance('ln' + i);
+      for (const m of [off, on]) { m.position.set(l.x, 0, l.z); m.rotation.y = i * 1.3; }
+      return { off, on, x: l.x, z: l.z };
+    });
     // The hearth's stone stands a little to one side, out from under your feet.
     this.stones = waystones(map).map((s) => ({ key: s.key, mesh: null, lit: false, x: s.key === 'hearth' ? 5.6 : s.x, z: s.key === 'hearth' ? 5.6 : s.z }));
   }
@@ -80,8 +106,9 @@ export class Props {
 
   reset() {
     for (const m of this.nodes.values()) m.dispose(); this.nodes.clear(); this.shakes.clear();
-    for (const list of [this.rings, this.cores, this.arrows, this.balls]) { for (const m of list) m.dispose(); list.length = 0; }
+    for (const list of [this.rings, this.cores, this.arrows, this.balls, this.falling, this.bolts, this.jets, this.glories, this.bubbles]) { for (const m of list) m.dispose(); list.length = 0; }
     for (const c of this.chests) { c.shut.dispose(); c.open.dispose(); } this.chests = [];
+    for (const l of this.lamps) { l.off.dispose(); l.on.dispose(); } this.lamps = [];
     for (const s of this.stones) s.mesh?.dispose(); this.stones = [];
     this.works?.dispose(); this.works = null; this.built = '';
     this.fixed?.dispose(); this.fixed = null;
@@ -148,6 +175,43 @@ export class Props {
       const p = spot(2, 20);
       g.cyl(p.x, 3, p.z, 1.3, 0.8, 6, 7, 0x8c8a9c).cyl(p.x, 6.2, p.z, 1.3, 1.3, 0.5, 7, 0x55525e).box(p.x, 7.3, p.z, 1.0, 1.8, 1.0, 0xffb03a, { taper: 0.1, glow: true, ink: 0 }).box(p.x, 7.0, p.z, 0.62, 1.2, 0.62, 0xffe07a, { taper: 0.1, glow: true, ink: 0, ry: 0.8 });
     }
+    // The last five, further out, on the open ground inside the stakes.
+    if (built.includes('stables')) {
+      // Slide round from the middle of the gap until no house or road is in the way.
+      const tries = [0, 0.08, -0.08, 0.16, -0.16, 0.24, -0.24, 0.32, -0.32].map((k) => ({ a: roads[0] + 0.62 + 3 * 1.256 + k, r: 25.4 })).map(({ a, r }) => ({ a, x: Math.sin(a) * r, z: Math.cos(a) * r }));
+      const p = tries.find((q) => !open(q.a, 0.17) && m.buildings.every((b) => Math.hypot(b.x - q.x, b.z - q.z) > 5.4)) ?? spot(3, 25.4), hay = 0xe0b040;
+      for (const x of [-2.4, 0, 2.4]) g.box(p.x + x, 1.1, p.z - 1.1, 0.2, 2.2, 0.2, beam).box(p.x + x, 1.1, p.z + 1.1, 0.2, 2.2, 0.2, beam);
+      g.box(p.x, 1.0, p.z - 1.15, 5.0, 1.9, 0.14, wood).box(p.x, 2.5, p.z, 5.6, 0.7, 3.2, 0x9a4434, { taper: 0.4 }).cyl(p.x + 1.3, 0.4, p.z, 0.5, 0.5, 0.9, 7, hay, { rz: Math.PI / 2 });
+      // Somebody is already at home.
+      g.box(p.x - 1.2, 1.15, p.z, 0.5, 0.6, 1.3, 0x8a5a3a).box(p.x - 1.2, 1.7, p.z + 0.75, 0.34, 0.8, 0.4, 0x8a5a3a, { rx: 0.4 }).box(p.x - 1.2, 2.0, p.z + 1.05, 0.28, 0.3, 0.6, 0x8a5a3a).box(p.x - 1.2, 0.45, p.z + 0.4, 0.4, 0.9, 0.2, 0x5a3a28).box(p.x - 1.2, 0.45, p.z - 0.45, 0.4, 0.9, 0.2, 0x5a3a28);
+    }
+    if (built.includes('harbour')) {
+      // On the near bank of the river, upstream of the bridge.
+      const r = m.river, at = (a: number, c: number) => ({ x: r.dx * a + r.dz * c, z: r.dz * a - r.dx * c }), turn = Math.atan2(r.dx, r.dz);
+      const deck = at(r.lo + 0.4, 13);
+      g.box(deck.x, 0.3, deck.z, 3.4, 0.2, 5.4, wood, { ry: turn });
+      for (const [a, c] of [[-1.6, 11.6], [-1.6, 14.4], [2.6, 11.6], [2.6, 14.4]]) { const p = at(r.lo + a, c); g.cyl(p.x, 0.5, p.z, 0.2, 0.18, 1.4, 6, beam); }
+      const boat = at(r.lo + 4.6, 13);
+      g.box(boat.x, 0.35, boat.z, 1.7, 0.6, 3.6, 0x9a5a3a, { ry: turn + Math.PI / 2, taper: 1.2 }).box(boat.x, 1.9, boat.z, 0.14, 3, 0.14, beam).box(boat.x, 2.2, boat.z, 1.9, 1.7, 0.06, 0xf6ead0, { ry: turn, taper: 0.5 });
+      for (const [a, c, k] of [[-1.2, 15.6, 0.7], [-1.9, 16.3, 0.6], [-1.4, 10.2, 0.65]]) { const p = at(r.lo + a, c); g.box(p.x, k / 2, p.z, k, k, k, 0xb08a54, { ry: a }); }
+    }
+    if (built.includes('rods')) for (let i = 0; i < 5; i++) {
+      const p = spot(i, 27.5);
+      g.cyl(p.x, 0.3, p.z, 0.5, 0.4, 0.6, 6, 0x6a6878).cyl(p.x, 3.2, p.z, 0.12, 0.05, 5.6, 5, 0xd99a48).ball(p.x, 6.1, p.z, 0.28, 0.28, 0.28, 0x9ad8ff, { n: 6, glow: true });
+      for (let k = 0; k < 3; k++) g.cyl(p.x, 3.9 + k * 0.6, p.z, 0.3, 0.3, 0.1, 6, 0xd99a48, { ink: 0 });
+    }
+    if (built.includes('bellows')) {
+      // Beside the smithy, breathing on its own.
+      const s = m.places.smithy, l = Math.hypot(s.x, s.z) || 1, x = s.x + (s.z / l) * 2.6, z = s.z - (s.x / l) * 2.6;
+      g.box(x, 0.35, z, 1.5, 0.7, 1.1, 0x6a4a2c).box(x, 1.05, z, 1.4, 0.7, 1.0, 0xb06a4a, { taper: 0.75 }).box(x, 1.45, z, 1.1, 0.12, 0.8, 0x6a4a2c);
+      g.cyl(x + 0.95, 0.9, z, 0.66, 0.66, 0.18, 9, 0xd99a48, { rz: Math.PI / 2 }).cyl(x + 1.05, 1.65, z + 0.2, 0.36, 0.36, 0.16, 8, 0x58a48c, { rz: Math.PI / 2 }).cyl(x - 1, 0.6, z, 0.12, 0.2, 0.7, 6, 0xd99a48, { rz: Math.PI / 2 });
+    }
+    if (built.includes('starwell')) {
+      const p = spot(4, 19.5);
+      for (let i = 0; i < 9; i++) { const a = i * 0.698; g.box(p.x + Math.sin(a) * 1.4, 0.45, p.z + Math.cos(a) * 1.4, 0.9, 0.9, 0.5, 0x5a4a8a, { ry: a, taper: 0.85 }); }
+      g.cyl(p.x, 0.62, p.z, 1.25, 1.25, 0.06, 9, 0xe0c0ff, { glow: true, ink: 0 }).ball(p.x, 2.6, p.z, 0.4, 0.4, 0.4, 0xfff2b0, { n: 5, glow: true });
+      for (const k of [-1, 1]) g.box(p.x + k * 1.4, 1.7, p.z, 0.2, 2.6, 0.2, 0xd8a838); g.box(p.x, 3.05, p.z, 3.2, 0.2, 0.24, 0xd8a838);
+    }
     this.works = g.build('works', this.scene); this.works.material = this.mats.land; this.works.alwaysSelectAsActiveMesh = true;
   }
 
@@ -181,6 +245,20 @@ export class Props {
       const k = Math.min(1, z.t / z.dur);
       balls[i].position.set(z.fx + (z.x - z.fx) * k, 1.3, z.fz + (z.z - z.fz) * k); balls[i].rotation.set(time * 9, time * 7, 0);
     });
+    // Stars and lightning come down onto their marks, and hot things come up out of theirs.
+    const from = w.zones.filter((z) => z.kind === 'sky' || z.kind === 'dawn'), storm = (z: Zone) => z.kind === 'sky' && !!this.map && landAt(this.map, z.x, z.z)?.land.key === 'storm';
+    const stars = from.filter((z) => !storm(z)), strikes = from.filter((z) => storm(z) && z.dur - z.t < 0.16);
+    const falling = this.pool(this.falling, this.star, stars.length), bolts = this.pool(this.bolts, this.bolt, strikes.length);
+    stars.forEach((z, i) => { const k = Math.min(1, z.t / z.dur), h = 26 * (1 - k * k); falling[i].position.set(z.x, h + 0.4, z.z); falling[i].scaling.setAll(z.kind === 'dawn' ? 2 : 1); falling[i].rotation.y = time * 6; });
+    strikes.forEach((z, i) => { bolts[i].position.set(z.x, 0, z.z); bolts[i].rotation.y = z.x * 3 + z.z; });
+    const rising = w.zones.filter((z) => z.kind === 'land' && z.dur - z.t < 0.3), jets = this.pool(this.jets, this.jet, rising.length);
+    rising.forEach((z, i) => { const k = 1 - (z.dur - z.t) / 0.3; jets[i].position.set(z.x, 0, z.z); jets[i].scaling.set(z.r * 0.6, 0.3 + k * 4.2, z.r * 0.6); });
+    const ours = w.zones.filter((z) => z.kind === 'dawn'), glories = this.pool(this.glories, this.glory, ours.length);
+    ours.forEach((z, i) => { const k = z.r * (0.4 + 0.6 * Math.min(1, z.t / z.dur)); glories[i].position.set(z.x, 0.06, z.z); glories[i].scaling.set(k, 1, k); });
+    const held = w.players.filter((p) => p.shield > 0 && p.downT <= 0), bubbles = this.pool(this.bubbles, this.bubble, held.length);
+    held.forEach((p, i) => { bubbles[i].position.set(p.x, 1.1, p.z); bubbles[i].scaling.setAll(1.25 + Math.sin(time * 4) * 0.04); });
+
+    this.lamps.forEach((l, i) => { const seen = !me || Math.hypot(l.x - me.x, l.z - me.z) < 160, lit = w.lit.includes(i); l.on.setEnabled(seen && lit); l.off.setEnabled(seen && !lit); });
     this.chests.forEach((c, i) => { const shut = chestShut(w, i); c.shut.setEnabled(shut); c.open.setEnabled(!shut); });
     for (const s of this.stones) {
       const lit = w.ways.includes(s.key);

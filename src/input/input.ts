@@ -5,8 +5,8 @@ export type Device = 'keys' | 'touch' | 'pad';
 
 // Never use Ctrl, Alt or Cmd: with another key they close the tab, and a page cannot stop that.
 const KEYS: Record<string, number> = { Space: Btn.Dodge, ShiftLeft: Btn.Dodge, ShiftRight: Btn.Dodge, KeyE: Btn.Use, KeyF: Btn.Use, KeyJ: Btn.Attack, KeyK: Btn.Dodge, KeyQ: Btn.Potion, KeyR: Btn.Potion };
-const PAD: Record<number, number> = { 0: Btn.Use, 1: Btn.Dodge, 2: Btn.Attack, 3: Btn.Potion, 4: Btn.Skill1, 5: Btn.Skill2, 6: Btn.Skill3, 7: Btn.Attack };
-const SKILL_KEYS = [Btn.Skill1, Btn.Skill2, Btn.Skill3];
+const PAD: Record<number, number> = { 0: Btn.Use, 1: Btn.Dodge, 2: Btn.Attack, 3: Btn.Potion, 4: Btn.Skill1, 5: Btn.Skill2, 6: Btn.Skill3, 7: Btn.Attack, 14: Btn.Skill4, 15: Btn.Skill5 };
+const SKILL_KEYS = [Btn.Skill1, Btn.Skill2, Btn.Skill3, Btn.Skill4, Btn.Skill5];
 /** A press that moved and lasted less than this is a click or a tap, not a drag. */
 const STILL = 9, QUICK = 260;
 /** Width of a slider's handle, as styled. */
@@ -57,7 +57,7 @@ export class Input {
       if (e.code === 'Escape' && performance.now() - this.lostAt < 150) return;
       if (e.code === 'Escape' || e.code === 'KeyP') { if (!e.repeat) this.onMenu(); return; }
       if (!this.playing) return;
-      if (/^Digit[1-3]$/.test(e.code)) {
+      if (/^Digit[1-5]$/.test(e.code)) {
         const n = Number(e.code.slice(5)) - 1;
         if (!e.repeat && !this.onNumber(n)) { this.press(SKILL_KEYS[n]); this.release(SKILL_KEYS[n]); }
         return;

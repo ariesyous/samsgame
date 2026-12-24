@@ -6,17 +6,18 @@ import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import '@babylonjs/core/Meshes/instancedMesh';
 import { Scene } from '@babylonjs/core/scene';
-import { makeMap } from '../sim/gen';
+import { landAt, makeMap } from '../sim/gen';
 import { openQuests } from '../sim/life';
+import { DEEP_FROM } from '../sim/deep';
 import { LANDS } from '../sim/lands';
-import { nodeOpen, stepSpot } from '../sim/rpg';
+import { goalOf, nodeOpen, passesOpen, signpost } from '../sim/rpg';
 import { weaponOf } from '../sim/stats';
 import { byId, clamp, type Ev, hour, isBoss, type Point, VALLEY, type World } from '../sim/types';
 import { markOf } from '../sim/world';
 import { Cam } from './camera';
 import { Geo } from './geo';
 import { flat, HAZE, makeMaterials, type Materials, type Mood, MOODS, setMood, setResolution } from './materials';
-import { grip, heroLook, type Looks, lookOf, Models, type Rig } from './models';
+import { grip, heroLook, horseLook, type Looks, lookOf, Models, type Rig } from './models';
 import { Props } from './props';
 import { buildValley, type Valley } from './valley';
 
@@ -126,8 +127,8 @@ export class View {
     for (const e of list) {
       if (e.k === 'swing') { const f = this.figures.get('p' + e.slot); if (f) f.swing = 0.3; }
       if (e.k === 'gather') this.props.shake(e.x, e.z);
-      if (e.k === 'slam' && e.n) this.bursts.push({ mesh: this.wave.createInstance('w'), r: e.n, t: 0 }), this.bursts[this.bursts.length - 1].mesh.position.set(e.x, 0.12, e.z);
-      const n = e.k === 'hit' ? (e.crit ? 12 : 5) : e.k === 'hurt' || e.k === 'gather' || e.k === 'arrow' ? 5 : e.k === 'die' ? 10 : e.k === 'slam' || e.k === 'level' || e.k === 'way' || e.k === 'travel' ? 18 : e.k === 'loot' ? 6 + (e.n ?? 0) * 4 : e.k === 'coin' || e.k === 'revive' || e.k === 'done' || e.k === 'drink' || e.k === 'craft' || e.k === 'skill' ? 8 : 0;
+      if ((e.k === 'slam' || e.k === 'ward') && e.n) this.bursts.push({ mesh: this.wave.createInstance('w'), r: e.n, t: 0 }), this.bursts[this.bursts.length - 1].mesh.position.set(e.x, 0.12, e.z);
+      const n = e.k === 'hit' ? (e.crit ? 12 : 5) : e.k === 'hurt' || e.k === 'gather' || e.k === 'arrow' ? 5 : e.k === 'die' ? 10 : e.k === 'slam' || e.k === 'level' || e.k === 'way' || e.k === 'travel' || e.k === 'lamp' || e.k === 'deep' ? 18 : e.k === 'loot' ? 6 + (e.n ?? 0) * 4 : e.k === 'coin' || e.k === 'revive' || e.k === 'done' || e.k === 'drink' || e.k === 'craft' || e.k === 'skill' ? 8 : 0;
       for (let i = 0; i < (this.high ? n : n >> 1); i++) {
         const mesh = this.sparkSrc.createInstance('s');
         mesh.position.set(e.x, 1.1, e.z);
@@ -149,7 +150,7 @@ export class View {
     return f;
   }
 
-  private pose(f: Figure, p: Point & { facing: number }, dt: number, o: { dead?: number; windup?: boolean; hurt?: boolean; held?: boolean; down?: boolean; dodge?: number; y?: number }) {
+  private pose(f: Figure, p: Point & { facing: number }, dt: number, o: { dead?: number; windup?: boolean; hurt?: boolean; held?: boolean; down?: boolean; dodge?: number; y?: number; ride?: boolean }) {
     const k = Math.min(1, dt * 18), far = Math.hypot(p.x - f.x, p.z - f.z) > 6;
     const ox = f.x, oz = f.z;
     f.x = far ? p.x : f.x + (p.x - f.x) * k; f.z = far ? p.z : f.z + (p.z - f.z) * k;
@@ -165,13 +166,15 @@ export class View {
     else if (o.down) { body.rotation.x = -1.45; body.position.y = 0.3; }
     else if (o.dodge && o.dodge > 0) { body.rotation.x = (1 - o.dodge / 0.28) * Math.PI * 2; body.position.y = 0.35; }
     if (o.y) body.position.y = o.y;
-    if (parts.legL) { parts.legL.rotation.x = stride; parts.legR.rotation.x = -stride; }
+    if (parts.legL) { parts.legL.rotation.x = o.ride ? -0.5 : stride; parts.legR.rotation.x = o.ride ? -0.5 : -stride; parts.legL.rotation.z = o.ride ? -0.55 : 0; parts.legR.rotation.z = o.ride ? 0.55 : 0; }
     f.swing = Math.max(0, f.swing - dt);
     if (parts.armL) {
       parts.armL.rotation.y = 0;
       parts.armL.rotation.x = -stride * 0.8; parts.armR.rotation.x = stride * 0.8; parts.armR.rotation.y = 0;
       if (o.windup) parts.armR.rotation.x = -2.4;
       else if (f.swing > 0) { const s = 1 - f.swing / 0.3; parts.armR.rotation.x = -1.35; parts.armR.rotation.y = 1.5 - s * 3; }
+      // One hand on the reins.
+      else if (o.ride) { parts.armL.rotation.x = -0.8; parts.armR.rotation.x = 0; }
       else if (o.held) { parts.armL.rotation.x = 0.6; parts.armR.rotation.x = 0.6; body.position.y = -0.3; }
     }
     // Carried upright where you can see it, and brought level to strike.
@@ -209,10 +212,8 @@ export class View {
     const day = moodAt(hour(w)), m = makeMap(w.seed);
     let now = day, land = -1;
     if (at) {
-      const k = clamp((Math.hypot(at.x, at.z) - (VALLEY - 4)) / 30, 0, 1);
-      if (k > 0) {
-        const bearing = Math.atan2(at.x, at.z), gap = (a: number) => Math.abs(Math.atan2(Math.sin(bearing - a), Math.cos(bearing - a)));
-        const st = m.stations.reduce((best, s) => (gap(s.angle) < gap(best.angle) ? s : best));
+      const k = clamp((Math.hypot(at.x, at.z) - (VALLEY - 4)) / 30, 0, 1), st = landAt(m, at.x, at.z);
+      if (k > 0 && st) {
         const light = (day.fog[0] + day.fog[1] + day.fog[2]) / (MOODS.noon.fog[0] + MOODS.noon.fog[1] + MOODS.noon.fog[2]);
         const there: Mood = { fog: st.land.fog.map((v) => v * light), top: day.top.map((v, i) => v * 0.5 + st.land.fog[i] * light * 0.35), tint: day.tint.map((v, i) => v * st.land.tint[i]) };
         now = mix(day, there, k * 0.85);
@@ -262,7 +263,8 @@ export class View {
     }
     for (const p of w.players) {
       const f = this.figure('p' + p.slot, heroLook(p), p);
-      this.pose(f, p, dt, { down: p.downT > 0, dodge: p.dodgeT, hurt: p.hurtT > 0, y: p.leapT > 0 ? Math.sin((1 - p.leapT / 0.3) * Math.PI) * 2.2 : 0 });
+      this.pose(f, p, dt, { down: p.downT > 0, dodge: p.dodgeT, hurt: p.hurtT > 0, ride: p.riding, y: p.leapT > 0 ? Math.sin((1 - p.leapT / 0.3) * Math.PI) * 2.2 : p.riding ? 0.86 + Math.abs(Math.sin(this.time * 9)) * 0.1 : 0 });
+      if (p.riding) this.pose(this.figure('h' + p.slot, horseLook(p.slot), p), p, dt, {});
       // The sweep of the blade, as wide and long as the weapon that makes it.
       const hand = weaponOf(p), rarity = p.gear.weapon?.rarity ?? 0;
       let arc = this.swings.get(p.slot);
@@ -300,7 +302,7 @@ export class View {
     const goals = this.goals(w);
     while (this.marks.length < goals.length) { const m = this.sideSrc.createInstance('m'); this.marks.push(m); }
     this.marks.forEach((m, i) => { const g = goals[i]; m.setEnabled(!!g); if (g) { m.position.set(g.x, 3.7 + Math.sin(this.time * 3 + i) * 0.2, g.z); m.rotation.y = this.time * 2; } });
-    const spot = me ? stepSpot(w, me) : null;
+    const spot = me ? goalOf(w, me) : null;
     this.main.setEnabled(!!spot);
     if (spot) { this.main.position.set(spot.x, 4.6 + Math.sin(this.time * 2.5) * 0.3, spot.z); this.main.rotation.y = this.time * 1.5; }
     // Things waiting to be picked up, for a passing mission or for a villager.
@@ -308,7 +310,8 @@ export class View {
     for (const st of Object.values(w.stories)) if (st.at && st.carrier === undefined) lost.push(st.at);
     while (this.lost.length < lost.length) this.lost.push(this.item.createInstance('lost'));
     this.lost.forEach((m, i) => { const g = lost[i]; m.setEnabled(!!g); if (g) { m.position.set(g.x, 0, g.z); m.rotation.y = this.time; } });
-    this.props.update(w, me ?? null, spot, nodeOpen, this.time, dt);
+    // From another country the arrow points at the pass between, not through the mountains.
+    this.props.update(w, me ?? null, me && spot ? signpost(makeMap(w.seed), me, spot) : spot, nodeOpen, this.time, dt);
     for (const p of w.players) {
       let m = this.packs.get(p.slot);
       if (p.pack && !m) { m = this.item.clone('pack' + p.slot); m.isVisible = true; this.packs.set(p.slot, m); }
@@ -322,7 +325,7 @@ export class View {
     });
 
     const v = this.valley!;
-    v.setBurnt(w.burnt); v.cull(me?.x ?? 0, me?.z ?? 0);
+    v.setBurnt(w.burnt); v.setOpen(passesOpen(w), w.chapter >= DEEP_FROM); v.cull(me?.x ?? 0, me?.z ?? 0);
     v.flame.scaling.set(1 + Math.sin(this.time * 13) * 0.08, 1 + Math.sin(this.time * 9) * 0.22, 1 + Math.cos(this.time * 11) * 0.08); v.flame.rotation.y = this.time;
     const land = this.air(w, me ?? null, dt);
     if (me) this.drift(land, me, dt);
