@@ -4,9 +4,9 @@
  */
 import { AFFIX_TEXT, BAG_SIZE, baseStat, canChange, forgeCost, HANDLING, isUpgrade, itemName, maxPlus, plainItem, RARITY, RARITY_COLOR, reforgeCost, salvageYield, temperCost, TIER_COLOR, UNIQUES } from '../sim/items';
 import { deepest, depthLevel, depthPay, PRIZES, TWIST_TEXT, twistOf, WAVES } from '../sim/deep';
-import { atBoard, atSmith, atTrader } from '../sim/orders';
+import { atBoard, atBuyer, atSmith, atTrader } from '../sim/orders';
 import {
-  BOUNTY_LIMIT, canPay, canReforge, canTemper, costText, DRAUGHT_PRICE, findItem, forgeTier, maxPotions, PERKS, priceOf, RES_NAMES, wares, xpNeeded,
+  BOUNTY_LIMIT, canPay, canReforge, canTemper, canUnsell, costText, DRAUGHT_PRICE, findItem, forgeTier, isSpare, maxPotions, PERKS, priceOf, RES_NAMES, wares, xpNeeded,
 } from '../sim/rpg';
 import { critOf, damageOf, SKILLS, speedOf, swingTime } from '../sim/stats';
 import { type Item, type Mats, type Player, RES, type Res, type Slot, SLOTS, WEAPON_TYPES, type WeaponType, type World } from '../sim/types';
@@ -19,8 +19,8 @@ const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
 export const SLOT_NAMES: Record<Slot, string> = { weapon: 'Weapon', helm: 'Helm', armour: 'Armour', charm: 'Charm' };
 
 /** What the player has picked out on a panel. */
-export interface Picks { item: number; slot: Slot; type: WeaponType; tier: number; depth: number }
-export const noPicks = (): Picks => ({ item: 0, slot: 'weapon', type: 'sword', tier: 0, depth: 0 });
+export interface Picks { item: number; slot: Slot; type: WeaponType; tier: number; depth: number; /** Things to sell that would not have been offered, by id. */ also: number[] }
+export const noPicks = (): Picks => ({ item: 0, slot: 'weapon', type: 'sword', tier: 0, depth: 0, also: [] });
 
 /* Little drawings, so a thing can be told apart at a glance. */
 const SHAPES: Record<WeaponType | 'helm' | 'armour' | 'charm', string> = {
@@ -39,6 +39,13 @@ export const icon = (i: { slot: Slot; type?: WeaponType; tier: number }) =>
 const statName = (slot: Slot) => (slot === 'weapon' ? 'damage' : slot === 'charm' ? '' : 'health');
 const affixes = (i: Item) => i.affix.map(([a, n]) => `<li>${esc(AFFIX_TEXT[a](n))}</li>`).join('');
 
+/** What a thing does, against what you wear in its place. */
+function diffOf(me: Player, item: Item): string {
+  const worn = me.gear[item.slot], diff = worn && worn !== item && item.slot !== 'charm' ? baseStat(item) - baseStat(worn) : 0;
+  return diff ? ` <em class="${diff > 0 ? 'good' : 'warn'}">${diff > 0 ? '▲' : '▼'} ${Math.abs(diff)}</em>` : '';
+}
+const inOrder = (bag: Item[]) => [...bag].sort((a, b) => SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot) || b.tier - a.tier || b.rarity - a.rarity);
+
 /** One square in the bag. */
 const tile = (i: Item, up: boolean, on: boolean, extra = '') =>
   `<button class="item r${i.rarity}${on ? ' on' : ''}" style="--r:${RARITY_COLOR[i.rarity]}" data-item="${i.id}" aria-label="${esc(itemName(i))}">${icon(i)}<small>${i.tier}${i.plus ? '+' + i.plus : ''}</small>${up ? '<u>▲</u>' : ''}${extra}</button>`;
@@ -47,8 +54,7 @@ const tile = (i: Item, up: boolean, on: boolean, extra = '') =>
 function detail(w: World, me: Player, item: Item): string {
   const worn = me.gear[item.slot] === item ? null : me.gear[item.slot];
   const mine = me.gear[item.slot] === item;
-  const diff = worn && item.slot !== 'charm' ? baseStat(item) - baseStat(worn) : 0;
-  const stat = item.slot === 'charm' ? '' : `<p class="stat"><b>${baseStat(item)}</b> ${statName(item.slot)}${diff ? ` <em class="${diff > 0 ? 'good' : 'warn'}">${diff > 0 ? '▲' : '▼'} ${Math.abs(diff)}</em>` : ''}</p>`;
+  const stat = item.slot === 'charm' ? '' : `<p class="stat"><b>${baseStat(item)}</b> ${statName(item.slot)}${diffOf(me, item)}</p>`;
   const acts: string[] = [];
   if (!mine) acts.push(`<button data-cmd="equip" data-id="${item.id}" class="go">Equip</button>`);
   const most = maxPlus(w.deep.best);
@@ -60,8 +66,9 @@ function detail(w: World, me: Player, item: Item): string {
     const c = temperCost(item);
     acts.push(`<button data-cmd="temper" data-id="${item.id}" ${canTemper(w, me, item) ? '' : 'disabled'}>Temper to +${item.plus + 1}</button><small class="cost">${c.coin} coin, ${esc(costText(c.mats, me.mats))}</small>`);
   }
-  if (!mine) {
-    if (atTrader(w, me)) acts.push(`<button data-cmd="sell" data-id="${item.id}">Sell for ${priceOf(w, item)}</button>`);
+  if (!mine) acts.push(`<button data-cmd="keep" data-id="${item.id}:${item.keep ? 0 : 1}" class="${item.keep ? 'on' : ''}">${item.keep ? 'Kept ✓' : 'Always keep'}</button>`);
+  if (!mine && !item.keep) {
+    if (atBuyer(w, me)) acts.push(`<button data-cmd="sell" data-id="${item.id}">Sell for ${priceOf(w, item)}</button>`);
     acts.push(`<button data-cmd="salvage" data-id="${item.id}" class="danger">Break down (${esc(costText(salvageYield(item)))})</button>`);
   }
   return `<div class="detail" style="--r:${RARITY_COLOR[item.rarity]}">
@@ -78,8 +85,7 @@ export function bagHtml(w: World, me: Player, pick: Picks): string {
     const i = me.gear[s];
     return `<div class="slot">${i ? tile(i, false, i === chosen) : `<span class="item empty"></span>`}<p><small>${SLOT_NAMES[s]}</small><b>${i ? esc(itemName(i)) : 'Nothing yet'}</b></p></div>`;
   }).join('');
-  const cells = [...me.bag].sort((a, b) => SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot) || b.tier - a.tier || b.rarity - a.rarity)
-    .map((i) => tile(i, isUpgrade(me.gear, i), i === chosen)).join('') + '<span class="item empty"></span>'.repeat(Math.max(0, 16 - me.bag.length));
+  const cells = inOrder(me.bag).map((i) => tile(i, isUpgrade(me.gear, i), i === chosen, i.keep ? '<s>✓</s>' : '')).join('') + '<span class="item empty"></span>'.repeat(Math.max(0, 16 - me.bag.length));
   const perks = [...new Set(me.perks)].map((id) => { const n = me.perks.filter((x) => x === id).length; return `<li><b>${esc(PERKS[id].name)}</b>${n > 1 ? ` ×${n}` : ''}<small>${esc(PERKS[id].text)}</small></li>`; }).join('');
   const skills = SKILLS.map((s) => `<li class="${me.level >= s.level ? '' : 'next'}"><b>${esc(s.name)}</b>${me.level >= s.level ? '' : ` · at level ${s.level}`}<small>${esc(s.text)}</small></li>`).join('');
   return `<div class="card wide bag"><div class="row head"><h2>Bag</h2><span>Level ${me.level} · ${me.xp}/${xpNeeded(me.level)} experience · <b>${me.coin}</b> coin · <b>${me.potions}</b> draughts</span><button data-a="close">Close</button></div>
@@ -88,12 +94,36 @@ export function bagHtml(w: World, me: Player, pick: Picks): string {
         <p class="stats"><span><b>${Math.round(damageOf(me, w))}</b> damage</span><span><b>${me.max}</b> health</span><span><b>${Math.round(critOf(me) * 100)}%</b> critical</span><span><b>${(1 / swingTime(me)).toFixed(2)}×</b> speed</span><span><b>${speedOf(me).toFixed(1)}</b> run</span></p>
       </div>
       <div class="pack"><div class="grid">${cells}</div>
-        <div class="row small"><span class="hint">${me.bag.length}/${BAG_SIZE}. ▲ marks an upgrade.</span><button data-cmd="junk" ${me.bag.some((i) => i.rarity < 2) ? '' : 'disabled'}>Break down the plain ones</button></div>
+        <div class="row small"><span class="hint">${me.bag.length}/${BAG_SIZE}. ▲ marks an upgrade.${atBuyer(w, me) ? '' : ' Any trader or smith will buy the rest.'}</span>${atBuyer(w, me) ? `<button data-a="sell" class="on" ${me.bag.length ? '' : 'disabled'}>Sell gear</button>` : ''}<button data-cmd="junk" ${me.bag.some((i) => i.rarity < 2 && !i.keep) ? '' : 'disabled'}>Break down the plain ones</button></div>
         ${chosen ? detail(w, me, chosen) : ''}
       </div>
     </div>
     <p class="bagline">${bagLine(me.mats) || 'No materials yet. Strike fallen timber, rocks and herbs.'}</p>
     <ul class="cols"><li class="head">Skills</li>${skills}<li class="head">Perks</li>${perks || '<li><small>You pick one each time you gain a level.</small></li>'}</ul></div>`;
+}
+
+/** What can be done where you stand, as tabs along the top, and what is in your purse. */
+function counter(w: World, me: Player, on: 'sell' | 'shop' | 'forge'): string {
+  const tabs = ([['sell', 'Sell', atBuyer(w, me)], ['shop', 'Buy', atTrader(w, me)], ['forge', 'Forge', atSmith(w, me)]] as const).filter(([key, , here]) => here || key === on);
+  return `<div class="row tabs counter">${tabs.map(([key, name]) => `<button data-a="${key}" class="${key === on ? 'on' : ''}">${name}</button>`).join('')}<span><b>${me.coin}</b> coin</span><button data-a="close">Done</button></div>`;
+}
+
+/** What is ticked to go: all you have no use for, and whatever else you tapped. */
+export const ticked = (me: Player, pick: Picks) => me.bag.filter((i) => !i.keep && (isSpare(me, i) || pick.also.includes(i.id)));
+
+/** Sell the lot in one go. What is no better than what you wear is ticked already. */
+export function sellHtml(w: World, me: Player, pick: Picks): string {
+  const going = ticked(me, pick), here = atBuyer(w, me), last = me.bag.find((i) => i.id === pick.item), sold = me.sold;
+  const lots = inOrder(me.bag).map((i) => {
+    const on = going.includes(i);
+    return `<div class="lot${on ? ' going' : ''}">${tile(i, isUpgrade(me.gear, i), i === last, on ? '<s>✓</s>' : '')}<small>${i.keep ? 'keep' : priceOf(w, i)}</small></div>`;
+  }).join('');
+  const about = last ? `<p><b class="rare" style="--r:${RARITY_COLOR[last.rarity]}">${esc(itemName(last))}</b> · ${going.includes(last) ? 'to be sold' : last.keep ? 'yours to keep from now on' : 'staying with you'}<br><small>${RARITY[last.rarity]} ${SLOT_NAMES[last.slot].toLowerCase()}${last.slot === 'charm' ? '' : ` · ${baseStat(last)} ${statName(last.slot)}${diffOf(me, last)}`}${last.affix.length ? ` · ${esc(last.affix.map(([a, n]) => AFFIX_TEXT[a](n)).join(', '))}` : ''}</small></p>`
+    : '<p>Ticked things are no better than what you wear.<br><small>Tap one to keep it for good, or tap another to sell it too. ▲ marks an upgrade.</small></p>';
+  return `<div class="card sell">${counter(w, me, 'sell')}
+    ${me.bag.length ? `<div class="about">${about}</div><div class="grid">${lots}</div>` : '<p>Your bag is empty. What foes and chests give you ends up here.</p>'}
+    <div class="foot">${me.bag.length ? `<button class="big" data-cmd="sell" data-id="${going.map((i) => i.id).join(',')}" ${going.length && here ? '' : 'disabled'}>${!here ? 'Step closer to a trader or smith' : going.length ? `Sell ${going.length === 1 ? 'one thing' : `${going.length} things`} for ${going.reduce((n, i) => n + priceOf(w, i), 0)} coin` : 'Nothing is ticked'}</button>` : ''}
+      ${sold && here ? `<button data-cmd="unsell" ${canUnsell(me) ? '' : 'disabled'}>Undo last sale (${sold.items.length === 1 ? esc(itemName(sold.items[0])) : `${sold.items.length} things`}, ${sold.coin} coin)</button>` : ''}</div></div>`;
 }
 
 export function forgeHtml(w: World, me: Player, pick: Picks): string {
@@ -107,7 +137,7 @@ export function forgeHtml(w: World, me: Player, pick: Picks): string {
     const c = temperCost(i);
     return `<div class="craft">${icon(i)}<p><b>${esc(itemName(i))}</b><br><small>${i.tier > top ? 'Beyond this smith, for now.' : `${c.coin} coin · ${esc(costText(c.mats, me.mats))}`}</small></p><button data-cmd="temper" data-id="${i.id}" ${canTemper(w, me, i) ? '' : 'disabled'}>Temper</button></div>`;
   }).join('');
-  return `<div class="card forge"><div class="row head"><h2>The forge</h2><button data-a="close">Done</button></div>
+  return `<div class="card forge">${counter(w, me, 'forge')}
     <div class="row small chips">${chips('slot', [...SLOTS], slot, (s) => SLOT_NAMES[s as Slot])}</div>
     ${slot === 'weapon' ? `<div class="row small chips">${chips('type', [...WEAPON_TYPES], pick.type, (t) => HANDLING[t as WeaponType].name)}</div>` : ''}
     <div class="row small chips"><span class="hint">Tier</span>${chips('tier', Array.from({ length: Math.min(6, top) }, (_, i) => top - Math.min(6, top) + 1 + i), tier, (n) => String(n))}</div>
@@ -142,10 +172,10 @@ export function shopHtml(w: World, me: Player): string {
     return `<div class="craft" style="--r:${RARITY_COLOR[i.rarity]}">${icon(i)}<p><b class="rare">${esc(itemName(i))}</b>${up ? ' <em class="good">▲</em>' : ''}<br><small>${i.slot === 'charm' ? 'Charm' : `${baseStat(i)} ${statName(i.slot)}`}${i.affix.length ? ' · ' + esc(i.affix.map(([a, v]) => AFFIX_TEXT[a](v)).join(', ')) : ''}</small></p>
       <button data-cmd="buy" data-id="${n}" ${ware.sold || me.coin < ware.price || me.bag.length >= BAG_SIZE ? 'disabled' : ''}>${ware.sold ? 'Sold' : `${ware.price} coin`}</button></div>`;
   }).join('');
-  return `<div class="card"><div class="row head"><h2>Goods for sale</h2><button data-a="close">Done</button></div>
-    <p class="hint">You have <b>${me.coin}</b> coin. New goods each dawn.</p>${goods}
+  return `<div class="card">${counter(w, me, 'shop')}
+    ${me.bag.length >= BAG_SIZE ? '<p class="warn">Your bag is full. Sell something first.</p>' : '<p class="hint">New goods each dawn.</p>'}${goods}
     <div class="craft"><p><b>Healing draught</b> · you have ${me.potions}/${maxPotions(w)}</p><button data-cmd="draught" ${me.coin >= DRAUGHT_PRICE && me.potions < maxPotions(w) ? '' : 'disabled'}>${DRAUGHT_PRICE} coin</button></div>
-    <button data-a="bag">Sell from your bag</button></div>`;
+    </div>`;
 }
 
 /** The postings themselves. They go inside the hearth's card, or a waystation's. */

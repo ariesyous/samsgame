@@ -60,6 +60,8 @@ export interface Item {
   affix: [Affix, number][];
   /** Which named treasure this is, if it is one. */
   unique?: string;
+  /** Marked by its owner to be kept, so it is never sold or broken down along with the rest. */
+  keep?: boolean;
 }
 export type Gear = Record<Slot, Item | null>;
 
@@ -127,6 +129,8 @@ export interface Player extends Point {
   downT: number; reviveT: number;
   coin: number; potions: number; mats: Mats;
   gear: Gear; bag: Item[];
+  /** What went in the last sale and what it fetched, in case you want it back. */
+  sold?: { items: Item[]; coin: number };
   xp: number; level: number;
   /** Perks and charms owned, one entry each time taken. */
   perks: string[];

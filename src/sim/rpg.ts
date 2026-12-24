@@ -4,7 +4,7 @@
  */
 import { FOES, xpAt } from './foes';
 import { bearings, type Camp, type GameMap, landAt, makeMap } from './gen';
-import { BAG_SIZE, canChange, forgeCost, isUpgrade, itemName, makeItem, makeUnique, maxPlus, type Recipe, reforgeCost, rerolled, salvageYield, sellValue, temperCost, TOP_TIER, UNIQUES } from './items';
+import { BAG_SIZE, canChange, forgeCost, isUpgrade, itemName, makeItem, makeUnique, maxPlus, power, type Recipe, reforgeCost, rerolled, salvageYield, sellValue, temperCost, TOP_TIER, UNIQUES } from './items';
 import { LANDS } from './lands';
 import { emit, feel, note, playerKey, remember } from './life';
 import { nextRandom, pick, range } from './rng';
@@ -110,7 +110,7 @@ export function give(w: World, p: Player, item: Item, at: Point = p) {
   else {
     p.bag.push(item);
     if (p.bag.length > BAG_SIZE) {
-      const junk = [...p.bag].sort((a, b) => a.rarity - b.rarity || a.tier - b.tier)[0];
+      const junk = p.bag.filter((x) => !x.keep).sort((a, b) => a.rarity - b.rarity || a.tier - b.tier)[0];
       salvage(w, p, junk.id);
       emit(w, 'toast', p, { slot: p.slot, text: `Bag full: broke down ${itemName(junk)}` });
     }
@@ -137,15 +137,33 @@ export function salvage(w: World, p: Player, id: number) {
 }
 /** What a merchant gives you for a thing. */
 export const priceOf = (w: World, i: Item) => Math.round(sellValue(i) * (w.built.includes('harbour') ? 1.5 : 1));
-export function sell(w: World, p: Player, id: number) {
-  const i = p.bag.findIndex((x) => x.id === id); if (i < 0) return false;
-  p.coin += priceOf(w, p.bag[i]); p.bag.splice(i, 1); w.rev++;
+/** Something no better than what you wear. Named treasures, and what you have marked to keep, never are. */
+export const isSpare = (p: Player, i: Item) => !i.keep && !i.unique && !!p.gear[i.slot] && power(i) <= power(p.gear[i.slot]!);
+/** Sell any number of things at once. The last sale is remembered, so it can be taken back. */
+export function sell(w: World, p: Player, ids: number[]) {
+  const items = p.bag.filter((i) => ids.includes(i.id)); if (!items.length) return false;
+  const coin = items.reduce((n, i) => n + priceOf(w, i), 0);
+  p.bag = p.bag.filter((i) => !items.includes(i)); p.coin += coin; p.sold = { items, coin }; w.rev++;
+  emit(w, 'coin', p, { slot: p.slot, text: `Sold ${items.length > 1 ? `${items.length} things` : itemName(items[0])} for ${coin} coin` });
+  return true;
+}
+export const canUnsell = (p: Player) => !!p.sold && p.coin >= p.sold.coin && p.bag.length + p.sold.items.length <= BAG_SIZE;
+/** Hand the coin back and have the last sale returned. */
+export function unsell(w: World, p: Player) {
+  if (!p.sold || !canUnsell(p)) return false;
+  p.coin -= p.sold.coin; p.bag.push(...p.sold.items); delete p.sold; w.rev++;
   emit(w, 'coin', p, { slot: p.slot });
   return true;
 }
+/** Mark a thing to be kept: never offered for sale, and never broken down with the rest. */
+export function setKeep(w: World, p: Player, id: number, on: boolean) {
+  const item = findItem(p, id); if (!item) return;
+  if (on) item.keep = true; else delete item.keep;
+  w.rev++;
+}
 /** Break down everything plain at once. Fine things and better are left alone. */
 export function salvageJunk(w: World, p: Player) {
-  for (const i of p.bag.filter((x) => x.rarity === 0 || (x.rarity === 1 && !isUpgrade(p.gear, x)))) salvage(w, p, i.id);
+  for (const i of p.bag.filter((x) => !x.keep && (x.rarity === 0 || (x.rarity === 1 && !isUpgrade(p.gear, x))))) salvage(w, p, i.id);
 }
 export const findItem = (p: Player, id: number) => p.bag.find((x) => x.id === id) ?? (Object.values(p.gear) as (Item | null)[]).find((x) => x?.id === id) ?? null;
 export function canTemper(w: World, p: Player, item: Item) {

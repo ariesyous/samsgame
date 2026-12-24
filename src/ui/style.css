@@ -209,7 +209,25 @@ mark.q { background: var(--gold); border-radius: 4px; padding: 0 5px; }
 .stones { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 6px; flex: none; }
 .mapwrap .side .go { position: sticky; bottom: 0; }
 .key i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--ink); margin: 0 3px 0 6px; }
+/* The signs that say who does what, and the counter where gear is sold. */
+.sign { width: 13px; height: 13px; vertical-align: -2px; margin-right: 3px; stroke: var(--ink); stroke-width: 1; }
+.stones button { white-space: nowrap; } .mapwrap .stones button { padding: 5px 4px; } .stones .sign { margin-right: 1px; }
+.tag em { font-style: normal; font-size: 11px; opacity: .85; }
+.tag em:has(mark) { opacity: 1; } .tag:has(mark) { z-index: 1; }
+.tag em mark { display: inline-block; background: var(--paper); color: var(--ink); text-shadow: none; border: 2px solid var(--ink); border-radius: 6px; padding: 0 6px 1px 4px; font: bold 12px var(--body); }
+.card .row button.on { background: var(--gold); }
+.counter span { margin: 0 auto; font-size: 13px; }
+.card.sell { width: min(600px, 100%); }
+.about { background: #fff; border: 2px solid var(--ink); border-radius: 10px; padding: 6px 10px; flex: none; min-height: 54px; }
+.about small { color: #6a5a48; } .about b.rare { color: var(--r); } .about em { font-style: normal; font-weight: bold; }
+.lot { display: flex; flex-direction: column; align-items: center; font: bold 11px var(--body); color: #6a5a48; }
+.lot:not(.going) .item svg { opacity: .45; } .lot.going { color: var(--ink); }
+.card .lot.going .item { background: #f6bf26; } .card .lot.going .item :is(s, small) { color: var(--ink); text-shadow: 0 0 2px #fff, 0 0 2px #fff; }
+.item s { position: absolute; right: 1px; bottom: -1px; text-decoration: none; font-size: 12px; color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000; }
+.foot { position: sticky; bottom: 0; display: flex; flex-direction: column; gap: 6px; background: var(--paper); flex: none; }
+.foot button:not(.big) { font-size: 12px; padding: 6px 10px; }
 @media (max-height: 500px) {
+  .about { min-height: 0; padding: 4px 8px; } .tag em mark { font-size: 10px; } .counter span { font-size: 11px; }
   .corner canvas { width: 82px; height: 82px; }
   .left { gap: 4px; top: 7px; } .me { width: 210px; } .hp { height: 16px; } .hp span { line-height: 10px; font-size: 10px; }
   .purse, .clock { font-size: 11px; } .ledger { font-size: 9px; } .res { font-size: 9px; }
