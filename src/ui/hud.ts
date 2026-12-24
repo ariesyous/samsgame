@@ -85,9 +85,13 @@ export class Hud {
 
   constructor(private app: App) {
     const root = document.getElementById('ui')!;
+    // The thumb areas cover most of a phone's screen, so they come first: anything after them stays pressable.
     root.innerHTML = `
       <div class="hud" hidden>
         <div class="labels" data-q="labels"></div><div class="floats" data-q="floats"></div>
+        <div class="touch"><div class="zone" data-q="zone"></div><div class="zone look" data-q="look"></div><div class="stick" data-q="stick"><i></i></div>
+          <button class="pad hit" data-btn="Attack">Hit</button><button class="pad dodge" data-btn="Dodge">Dodge</button><button class="pad use" data-btn="Use" data-q="useBtn">Use</button><button class="pad drink" data-btn="Potion" data-q="drinkBtn">Drink</button>
+          <button class="pad skill s0" data-btn="Skill1" data-q="s0"></button><button class="pad skill s1" data-btn="Skill2" data-q="s1"></button><button class="pad skill s2" data-btn="Skill3" data-q="s2"></button><button class="pad skill s3" data-btn="Skill4" data-q="s3"></button><button class="pad skill s4" data-btn="Skill5" data-q="s4"></button></div>
         <div class="left"><div class="me"><div class="hp"><b data-q="hp"></b><i data-q="shield"></i><span data-q="hpText"></span></div><div class="xp"><b data-q="xp"></b></div><div class="purse" data-q="purse"></div><div class="bagline" data-q="bagline"></div></div>
         <div class="jobs" data-q="jobs"></div></div>
         <div class="corner"><canvas data-q="map" width="128" height="128" title="Open the map (M)"></canvas><div class="clock" data-q="clock"></div><div class="ledger" data-q="ledger"></div>
@@ -99,9 +103,6 @@ export class Hud {
         <div class="banner" data-q="banner" hidden></div>
         <button class="levelup" data-q="levelup" hidden>Level up! Choose a perk</button>
         <div class="prompt" data-q="prompt"></div>
-        <div class="touch"><div class="zone" data-q="zone"></div><div class="zone look" data-q="look"></div><div class="stick" data-q="stick"><i></i></div>
-          <button class="pad hit" data-btn="Attack">Hit</button><button class="pad dodge" data-btn="Dodge">Dodge</button><button class="pad use" data-btn="Use" data-q="useBtn">Use</button><button class="pad drink" data-btn="Potion" data-q="drinkBtn">Drink</button>
-          <button class="pad skill s0" data-btn="Skill1" data-q="s0"></button><button class="pad skill s1" data-btn="Skill2" data-q="s1"></button><button class="pad skill s2" data-btn="Skill3" data-q="s2"></button><button class="pad skill s3" data-btn="Skill4" data-q="s3"></button><button class="pad skill s4" data-btn="Skill5" data-q="s4"></button></div>
       </div>
       <div class="screen" hidden></div>
       <div class="turn">Turn your phone sideways</div>`;

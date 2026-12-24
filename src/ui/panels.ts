@@ -6,7 +6,7 @@ import { AFFIX_TEXT, BAG_SIZE, baseStat, canChange, forgeCost, HANDLING, isUpgra
 import { deepest, depthLevel, depthPay, PRIZES, TWIST_TEXT, twistOf, WAVES } from '../sim/deep';
 import { atBoard, atBuyer, atSmith, atTrader } from '../sim/orders';
 import {
-  BOUNTY_LIMIT, canPay, canReforge, canTemper, canUnsell, costText, DRAUGHT_PRICE, findItem, forgeTier, isSpare, maxPotions, PERKS, priceOf, RES_NAMES, wares, xpNeeded,
+  BOUNTY_LIMIT, canPay, canReforge, canTemper, canUnsell, costText, DRAUGHT_PRICE, findItem, forgeTier, isSpare, junkOf, maxPotions, PERKS, priceOf, RES_NAMES, wares, xpNeeded,
 } from '../sim/rpg';
 import { critOf, damageOf, SKILLS, speedOf, swingTime } from '../sim/stats';
 import { type Item, type Mats, type Player, RES, type Res, type Slot, SLOTS, WEAPON_TYPES, type WeaponType, type World } from '../sim/types';
@@ -94,7 +94,7 @@ export function bagHtml(w: World, me: Player, pick: Picks): string {
         <p class="stats"><span><b>${Math.round(damageOf(me, w))}</b> damage</span><span><b>${me.max}</b> health</span><span><b>${Math.round(critOf(me) * 100)}%</b> critical</span><span><b>${(1 / swingTime(me)).toFixed(2)}×</b> speed</span><span><b>${speedOf(me).toFixed(1)}</b> run</span></p>
       </div>
       <div class="pack"><div class="grid">${cells}</div>
-        <div class="row small"><span class="hint">${me.bag.length}/${BAG_SIZE}. ▲ marks an upgrade.${atBuyer(w, me) ? '' : ' Any trader or smith will buy the rest.'}</span>${atBuyer(w, me) ? `<button data-a="sell" class="on" ${me.bag.length ? '' : 'disabled'}>Sell gear</button>` : ''}<button data-cmd="junk" ${me.bag.some((i) => i.rarity < 2 && !i.keep) ? '' : 'disabled'}>Break down the plain ones</button></div>
+        <div class="row small"><span class="hint">${me.bag.length}/${BAG_SIZE}. ▲ marks an upgrade.${atBuyer(w, me) ? '' : ' Any trader or smith will buy the rest.'}</span>${atBuyer(w, me) ? `<button data-a="sell" class="on" ${me.bag.length ? '' : 'disabled'}>Sell gear</button>` : ''}<button data-cmd="junk" ${junkOf(me).length ? '' : 'disabled'}>Break down the plain ones</button></div>
         ${chosen ? detail(w, me, chosen) : ''}
       </div>
     </div>

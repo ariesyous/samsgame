@@ -102,6 +102,16 @@ export class Input {
     // Pressing a button with a free mouse locks it too, once the press has done its work.
     window.addEventListener('click', (e) => { if (e.isTrusted && this.playing && !this.isLocked) this.capture(); });
     canvas.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+    // Phones send no click while another finger is down, so a button pressed as the other thumb steers has to click itself.
+    window.addEventListener('touchend', (e) => {
+      if (!e.touches.length) return;
+      for (const t of e.changedTouches) {
+        const on = (t.target as Element).closest?.<HTMLElement>('button:not(.pad), .corner canvas');
+        if (!on || !on.contains(document.elementFromPoint(t.clientX, t.clientY))) continue;
+        if (e.cancelable) e.preventDefault();
+        on.click();
+      }
+    }, { passive: false });
     canvas.addEventListener('pointerdown', (e) => {
       if (e.pointerType !== 'mouse' || !this.playing) return;
       this.use('keys');
