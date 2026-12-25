@@ -7,7 +7,7 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import '@babylonjs/core/Meshes/instancedMesh';
 import { Scene } from '@babylonjs/core/scene';
 import { landAt, makeMap } from '../sim/gen';
-import { openQuests } from '../sim/life';
+import { openQuests, playerKey } from '../sim/life';
 import { DEEP_FROM } from '../sim/deep';
 import { LANDS } from '../sim/lands';
 import { goalOf, nodeOpen, passesOpen, signpost } from '../sim/rpg';
@@ -25,6 +25,8 @@ interface Figure { rig: Rig; shadow: AbstractMesh; mark: AbstractMesh | null; ph
 interface Spark { mesh: AbstractMesh; vx: number; vy: number; vz: number; t: number }
 /** A ring that races outward where something struck the ground. */
 interface Burst { mesh: AbstractMesh; r: number; t: number }
+/** The bright edge a blade throws, on its way out. */
+interface Cut { mesh: AbstractMesh; x: number; z: number; sin: number; cos: number; t: number }
 interface Mote { mesh: AbstractMesh; x: number; y: number; z: number; p: number }
 
 /** A flat band between two circles, or part of one. */
@@ -54,9 +56,20 @@ export class View {
   private marks: AbstractMesh[] = []; private graves = new Map<string, AbstractMesh>(); private sparks: Spark[] = []; private packs = new Map<number, Mesh>(); private item: Mesh;
   private lost: AbstractMesh[] = []; private main: AbstractMesh;
   private aspect = 1;
+  /** Seconds for which everything holds still, so that a great blow lands like one, and how long since the last time. */
+  private still = 0; private moved = 1;
+  /** Whether blows shake the camera and hold the moment. Off for those who ask their device for less movement. */
+  shaky = (localStorage.getItem('ew.shake') ?? (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'off' : 'on')) === 'on';
+  setShaky(on: boolean) { this.shaky = on; localStorage.setItem('ew.shake', on ? 'on' : 'off'); }
+  private thump(jolt: number, still = 0) {
+    if (!this.shaky) return;
+    this.cam.jolt(jolt);
+    // Not so often that a flurry turns into a slideshow.
+    if (still && (this.moved > 0.4 || still > 0.1)) { this.still = still; this.moved = 0; }
+  }
   me = 0;
   /** Rings under the foe you are set on and under its fellows, shockwaves, and the sweep of each weapon. */
-  private aim: Mesh; private mates: AbstractMesh[] = []; private mate: Mesh; private wave: Mesh; private bursts: Burst[] = [];
+  private aim: Mesh; private mates: AbstractMesh[] = []; private mate: Mesh; private wave: Mesh; private bursts: Burst[] = []; private cuts: Cut[] = [];
   private arcs: Mesh[] = []; private swings = new Map<number, AbstractMesh>();
   private moteSrc: Mesh[] = []; private motes: Mote[] = []; private moteLand = -1;
   private mood: Mood | null = null;
@@ -125,14 +138,34 @@ export class View {
 
   events(list: Ev[]) {
     for (const e of list) {
+      const mine = e.slot === this.me, seen = this.figures.get('p' + this.me), off = seen ? Math.hypot(seen.x - e.x, seen.z - e.z) : 99;
+      if (mine && e.k === 'hit' && e.crit) this.thump(0.12, 0.045);
+      else if (mine && e.k === 'art') this.thump(0.6, 0.09);
+      else if (mine && e.k === 'perfect') this.thump(0, 0.08);
+      else if (mine && e.k === 'hurt' && e.n) this.thump(0.4);
+      else if (e.k === 'slam' && (e.n ?? 0) > 4 && off < 16) this.thump(0.3);
+      else if (e.k === 'boss' && off < 30) this.thump(0.5);
+      else if (e.k === 'die' && e.n && off < 45) this.thump(1, 0.17);
       if (e.k === 'swing') { const f = this.figures.get('p' + e.slot); if (f) f.swing = 0.3; }
       if (e.k === 'gather') this.props.shake(e.x, e.z);
       if ((e.k === 'slam' || e.k === 'ward') && e.n) this.bursts.push({ mesh: this.wave.createInstance('w'), r: e.n, t: 0 }), this.bursts[this.bursts.length - 1].mesh.position.set(e.x, 0.12, e.z);
-      const n = e.k === 'hit' ? (e.crit ? 12 : 5) : e.k === 'hurt' || e.k === 'gather' || e.k === 'arrow' ? 5 : e.k === 'die' ? 10 : e.k === 'slam' || e.k === 'level' || e.k === 'way' || e.k === 'travel' || e.k === 'lamp' || e.k === 'deep' ? 18 : e.k === 'loot' ? 6 + (e.n ?? 0) * 4 : e.k === 'coin' || e.k === 'revive' || e.k === 'done' || e.k === 'drink' || e.k === 'craft' || e.k === 'skill' ? 8 : 0;
+      const ring = (r: number, x = e.x, z = e.z, late = 0) => { const mesh = this.wave.createInstance('w'); mesh.position.set(x, 0.12, z); mesh.scaling.setAll(0.01); this.bursts.push({ mesh, r, t: -late }); };
+      if (e.k === 'perfect') ring(1.7);
+      // The old things do not go quietly.
+      if (e.k === 'die' && e.n) for (let i = 0; i < 6; i++) ring(3 + i * 1.6, e.x, e.z, i * 0.13);
+      if (e.k === 'art') {
+        const dx = e.fx! - e.x, dz = e.fz! - e.z, l = Math.hypot(dx, dz) || 1, sin = dx / l, cos = dz / l;
+        if (e.id === 'sword') { const mesh = this.arcs[4].createInstance('cut'); mesh.rotation.y = Math.atan2(sin, cos); this.cuts.push({ mesh, x: e.x, z: e.z, sin, cos, t: 0 }); }
+        else if (e.id === 'spear') for (let i = 1; i <= 4; i++) ring(1.5, e.x + sin * i * 2.2, e.z + cos * i * 2.2, i * 0.04);
+        else if (e.id === 'daggers') for (let i = 0; i < 4; i++) ring(1.2 + i * 0.5, e.x, e.z, i * 0.07);
+        else for (let i = 0; i < 3; i++) ring(e.n! * (1 - i * 0.22), e.x, e.z, i * 0.08);
+      }
+      const n = e.k === 'art' ? 26 : e.k === 'die' && e.n ? 70 : e.k === 'perfect' ? 9 : e.k === 'hit' ? (e.crit ? 12 : 5) : e.k === 'hurt' || e.k === 'gather' || e.k === 'arrow' ? 5 : e.k === 'die' ? 10 : e.k === 'slam' || e.k === 'level' || e.k === 'way' || e.k === 'travel' || e.k === 'lamp' || e.k === 'deep' ? 18 : e.k === 'loot' ? 6 + (e.n ?? 0) * 4 : e.k === 'coin' || e.k === 'revive' || e.k === 'done' || e.k === 'drink' || e.k === 'craft' || e.k === 'skill' || e.k === 'mend' ? 8 : 0;
       for (let i = 0; i < (this.high ? n : n >> 1); i++) {
         const mesh = this.sparkSrc.createInstance('s');
         mesh.position.set(e.x, 1.1, e.z);
-        this.sparks.push({ mesh, vx: (Math.random() - 0.5) * 7, vy: Math.random() * 5, vz: (Math.random() - 0.5) * 7, t: 0.45 });
+        const far = e.k === 'die' && e.n ? 2.2 : 1;
+        this.sparks.push({ mesh, vx: (Math.random() - 0.5) * 7 * far, vy: Math.random() * 5 * far, vz: (Math.random() - 0.5) * 7 * far, t: 0.45 * far });
       }
     }
   }
@@ -199,6 +232,7 @@ export class View {
       else if (q.kind === 'hunt') out.push(makeMap(w.seed).places.forest);
       else { const t = byId(w, q.target); if (t && !t.dead) out.push(t); }
     }
+    for (const a of w.actors) if (a.downT && !a.dead) out.push(a);
     for (const [id, st] of Object.entries(w.stories)) {
       if (st.stage % 2 === 0) continue;
       if (st.at && st.carrier === undefined) out.push(st.at);
@@ -245,12 +279,15 @@ export class View {
   }
 
   render(w: World, dt: number) {
-    this.load(w);
+    this.load(w); this.moved += dt;
+    if (this.still > 0 && dt > 0) { this.still -= dt; this.scene.render(); return; }
     this.time += dt; this.frame++;
     const me = w.players.find((p) => p.slot === this.me);
     if (me) this.cam.update(me, dt, me.moving);
     else { this.cam.yaw += dt * 0.06; this.cam.pitch = 0.5; this.cam.update({ x: 0, z: 0, facing: this.cam.yaw }, dt, false, false, 24); }
 
+    // Whoever walks with a rider rides too.
+    const riding = new Set(w.players.filter((p) => p.riding).map(playerKey));
     for (const a of w.actors) {
       // Nothing that far off can be seen through the haze.
       if (me && !isBoss(a.kind) && Math.hypot(a.x - me.x, a.z - me.z) > 100) continue;
@@ -259,7 +296,8 @@ export class View {
         continue;
       }
       const f = this.figure(a.id, lookOf(a), a);
-      this.pose(f, a, dt, { dead: a.dead ? a.deadT : undefined, windup: a.state === 'windup', hurt: a.hurtT > 0, held: a.state === 'held' });
+      this.pose(f, a, dt, { dead: a.dead ? a.deadT : undefined, windup: a.state === 'windup', hurt: a.hurtT > 0, held: a.state === 'held', down: !!a.downT, ride: riding.has(a.with ?? ''), y: riding.has(a.with ?? '') ? 0.86 + Math.abs(Math.sin(this.time * 9 + 1)) * 0.1 : 0 });
+      if (a.with && riding.has(a.with)) this.pose(this.figure('h' + a.id, horseLook(3), a), a, dt, {});
     }
     for (const p of w.players) {
       const f = this.figure('p' + p.slot, heroLook(p), p);
@@ -293,9 +331,13 @@ export class View {
     }
     for (let i = pack; i < this.mates.length; i++) this.mates[i].setEnabled(false);
     this.bursts = this.bursts.filter((b) => {
-      b.t += dt;
+      b.t += dt; if (b.t < 0) return true;
       if (b.t > 0.32) { b.mesh.dispose(); return false; }
       const r = 0.4 + (b.r - 0.4) * Math.min(1, b.t / 0.24); b.mesh.scaling.set(r, 1, r); return true;
+    });
+    this.cuts = this.cuts.filter((c) => {
+      c.t += dt; if (c.t > 0.3) { c.mesh.dispose(); return false; }
+      const out = c.t * 30; c.mesh.position.set(c.x + c.sin * out, 1, c.z + c.cos * out); const s = 0.9 + c.t * 2; c.mesh.scaling.set(s, 1, s); return true;
     });
     for (const [id, f] of this.figures) if (f.seen !== this.frame) { f.rig.dispose(); f.shadow.dispose(); f.mark?.dispose(); this.figures.delete(id); }
 
@@ -321,7 +363,7 @@ export class View {
     this.sparks = this.sparks.filter((s) => {
       s.t -= dt; if (s.t <= 0) { s.mesh.dispose(); return false; }
       s.vy -= 14 * dt; s.mesh.position.x += s.vx * dt; s.mesh.position.y = Math.max(0.1, s.mesh.position.y + s.vy * dt); s.mesh.position.z += s.vz * dt;
-      s.mesh.scaling.setAll(s.t * 2.2); return true;
+      s.mesh.scaling.setAll(Math.min(1.4, s.t * 2.2)); return true;
     });
 
     const v = this.valley!;
@@ -332,6 +374,8 @@ export class View {
     this.mats.sky.setFloat('time', this.time); this.mats.water.setFloat('time', this.time);
 
     this.camera.position.set(this.cam.x, this.cam.y, this.cam.z);
+    const shook = this.cam.tremble(dt);
+    if (shook) { this.camera.position.x += Math.cos(this.cam.yaw) * shook.side; this.camera.position.z -= Math.sin(this.cam.yaw) * shook.side; this.camera.position.y += shook.up; }
     this.camera.rotation.set(this.cam.pitch, this.cam.yaw, 0);
     this.sky.position.set(this.cam.x, this.cam.y, this.cam.z);
     // Dissolve whatever stands between the camera and your hero.

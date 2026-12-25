@@ -169,6 +169,17 @@ export const TALES: Tale[] = [
 ];
 
 /** For those who arrive later: no quest, but not all the same either. */
+/** What the people from over the river say, at the camp or in somebody else's old house. */
+export const OUTLAW_LINES = [
+  'Boss. Nothing to report. Well, one thing, but it was dealt with.', 'People say we steal. We do. But we also cook.', 'The last chief never learned my name. You do not have to either, but I noticed.',
+  'I had a trade once. I still do. Now I do it outdoors.', 'If anyone asks, I was here all night. If nobody asks, that is better.', 'I am not a bad person. I have just had a very long run of Tuesdays.',
+  'You want honest work? Upstream. You want paid work? Sit down.', 'We took a vote on you. It was close, and then it was not.', 'They leave coin out for you now, over there. That is class, that is.',
+];
+/** What the village says to somebody it is afraid of. */
+export const FEARED_LINES = [
+  'Whatever it is, the answer is yes.', 'Please, take the good chair. Take both chairs.', 'I told the children you were a tax.', 'I did not see anything. I have stopped seeing things altogether.',
+  'You look well. Everyone says so. Loudly.', 'It is all in the tin. The tin is where it always is.', 'Is it true, about the bridge? No. Do not tell me.', 'I have started locking the door. I know. I know it would not help.',
+];
 export const NEWCOMER_LINES = [
   'I heard this place was worth the walk. My feet disagree.', 'Where I came from, nobody said good morning. It is nice. Strange, but nice.', 'Is it always this lively, or did I pick a week?',
   'I can work. I would rather not fight. I expect I will do both.', 'They told me about the dead staying dead. Some comfort, that.', 'I am still learning who owes whom around here.',

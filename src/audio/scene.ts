@@ -35,6 +35,6 @@ export function deathOf(kind: Kind): Name {
   if (one('hollow', 'revenant', 'shade', 'drowned', 'sentry', 'wasp', 'seer')) return 'die-bones';
   if (isBoss(kind) || one('yeti', 'golem', 'titan')) return 'die-big';
   if (one('wolf', 'dire', 'boar', 'frostwolf', 'stag', 'lion', 'harpy')) return 'die-beast';
-  if (one('bandit', 'archer', 'villager', 'siren')) return 'die-man';
+  if (one('bandit', 'archer', 'villager', 'siren', 'hunter')) return 'die-man';
   return 'die-crawler';
 }

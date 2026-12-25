@@ -2,12 +2,15 @@
  * The one gate for anything that does not come from the simulation itself: what a model suggests and what a player
  * picks in a conversation. Nothing here trusts its input, so bad or hostile text can do no more than be ignored.
  */
+import { goHome, setOut } from './company';
+import { choose } from './choices';
 import { startDeep } from './deep';
 import { makeMap } from './gen';
 import { emit, feel, nameOf, note, openQuests, playerKey, remember, validIdea, validPlan } from './life';
+import { alarm, atPeace, campOpen, demand } from './paths';
 import { acceptQuest, brew, build, buy, buyDraught, craft, deliverBounty, dropBounty, equip, handIn, reforge, salvage, salvageJunk, sell, setKeep, takeBounty, takePerk, taleOf, temper, unsell } from './rpg';
 import { LANDS } from './lands';
-import { LANDS_NEWS, NEWCOMER_LINES } from './stories';
+import { FEARED_LINES, LANDS_NEWS, NEWCOMER_LINES, OUTLAW_LINES } from './stories';
 import { byId, clamp, dist, type Player, type Point, QUEST_KINDS, type QuestKind, SLOTS, type Slot, type Verb, WEAPON_TYPES, type WeaponType, type World } from './types';
 import { ringBell, travel } from './world';
 
@@ -71,15 +74,17 @@ export function applyTalk(w: World, p: Player, id: string, said: string, raw: un
 
 /* Where you have to be standing for the things that need someone else. */
 const within = (p: Point, at: Point, r = 6.5) => dist(p, at) < r;
-const beside = (w: World, p: Point, job: string) => w.actors.some((a) => a.job === job && !a.dead && a.side === 'village' && within(p, a));
-export const atSmith = (w: World, p: Point) => within(p, makeMap(w.seed).places.smithy) || beside(w, p, 'smith');
-export const atTrader = (w: World, p: Point) => beside(w, p, 'trader');
+const beside = (w: World, p: Point & { dread?: number }, job: string) => w.actors.some((a) => a.job === job && !a.dead && !a.downT && (a.side === 'village' ? !a.provoked : atPeace(a, p)) && within(p, a));
+export const atSmith = (w: World, p: Point & { dread?: number }) => within(p, makeMap(w.seed).places.smithy) || beside(w, p, 'smith');
+export const atTrader = (w: World, p: Point & { dread?: number }) => beside(w, p, 'trader');
 /** Traders and smiths both pay for gear, so there is someone to sell to at every waystation. */
-export const atBuyer = (w: World, p: Point) => atTrader(w, p) || beside(w, p, 'smith');
-export const atBoard = (w: World, p: Point) => within(p, { x: 0, z: 0 }) || makeMap(w.seed).stations.some((s) => within(p, s.at, 14));
+export const atBuyer = (w: World, p: Point & { dread?: number }) => atTrader(w, p) || beside(w, p, 'smith');
+/** The board at the camp, which has work of another sort on it. */
+export const atCamp = (w: World, p: Point) => campOpen(w) && within(p, makeMap(w.seed).places.camp, 11);
+export const atBoard = (w: World, p: Point) => atCamp(w, p) || within(p, { x: 0, z: 0 }) || makeMap(w.seed).stations.some((s) => within(p, s.at, 14));
 
 /** Everything a player can do from a panel. A friend's game sends these too, so none of it is taken on trust. */
-export const COMMANDS = ['greet', 'provoke', 'accept', 'hand', 'craft', 'brew', 'build', 'perk', 'bell', 'equip', 'salvage', 'junk', 'sell', 'unsell', 'keep', 'temper', 'buy', 'draught', 'travel', 'focus', 'take', 'drop', 'deliver', 'reforge', 'deep'] as const;
+export const COMMANDS = ['greet', 'provoke', 'accept', 'hand', 'craft', 'brew', 'build', 'perk', 'bell', 'equip', 'salvage', 'junk', 'sell', 'unsell', 'keep', 'temper', 'buy', 'draught', 'travel', 'focus', 'take', 'drop', 'deliver', 'reforge', 'deep', 'join', 'part', 'demand', 'choose'] as const;
 export interface Command { c: (typeof COMMANDS)[number]; id: string }
 
 export function command(w: World, p: Player, raw: unknown) {
@@ -116,17 +121,22 @@ export function command(w: World, p: Player, raw: unknown) {
   }
   if (c === 'brew') { if (close({ x: 0, z: 0 }) || by('healer')) brew(w, p); return; }
   if (c === 'build') { if (close({ x: 0, z: 0 })) build(w, p, id); return; }
+  if (c === 'choose') { if (close({ x: 0, z: 0 })) choose(w, p, id); return; }
   if (c === 'bell') { if (close({ x: 0, z: 0 })) ringBell(w); return; }
   const a = byId(w, id);
-  if (!a || a.dead || a.side !== 'village' || a.state === 'held' || !close(a)) return;
+  if (!a || a.dead || a.kind !== 'villager' || (a.side !== 'village' && !atPeace(a, p) && a.with !== playerKey(p)) || a.state === 'held' || !close(a)) return;
+  if (a.downT) return;
   if (c === 'greet') {
     const mark = `Spoke with ${p.name}.`;
     if (!a.memory.includes(mark)) { remember(a, mark); feel(a, playerKey(p), 3); w.rev++; }
   } else if (c === 'accept') acceptQuest(w, p, a);
   else if (c === 'hand') handIn(w, p, a);
+  else if (c === 'demand') demand(w, p, a);
+  else if (c === 'join') setOut(w, p, a);
+  else if (c === 'part') { if (a.with === playerKey(p)) { goHome(w, a); note(w, `${a.name} went home.`); } }
   else if (c === 'provoke' && a.land === undefined) {
     // Drawing steel on a neighbour. Deliberate, so swords never hit friends by accident.
-    a.provoked = true; feel(a, playerKey(p), -60);
+    goHome(w, a); a.provoked = true; p.focus = a.id; feel(a, playerKey(p), -60); if (a.side === 'village') alarm(w, a);
     note(w, `${p.name} drew steel on ${nameOf(w, a.id)}.`, 'bad');
     emit(w, 'toast', p, { slot: p.slot, text: `You drew steel on ${a.name}.` });
   }
@@ -142,6 +152,9 @@ export function smalltalk(w: World, p: Player, id: string, turn = 0, extra: stri
   const a = byId(w, id);
   if (!a) return '';
   const warmth = a.rel[playerKey(p)] ?? 0;
+  if (a.outlaw) return OUTLAW_LINES[(hashId(a.id) + turn) % OUTLAW_LINES.length];
+  // Somebody who has taken from them, or worse, gets every courtesy there is.
+  if (warmth < -10 && p.dread >= 6) return FEARED_LINES[(hashId(a.id) + turn) % FEARED_LINES.length];
   if (warmth < -25) return ['I have nothing to say to you.', 'Keep walking.', 'You have some nerve.'][turn % 3];
   const tale = taleOf(a), lines: string[] = [];
   if (tale) lines.push(tale.hello);

@@ -177,7 +177,7 @@ export class Sound {
     const now = this.ctx.currentTime;
     for (const e of list) {
       if ((e.k === 'hit' || e.k === 'hurt') && e.slot === me.slot) this.fightUntil = now + 6;
-      if (e.k === 'down' && e.slot === me.slot) this.fightUntil = this.bossUntil = 0;
+      if (e.k === 'down' && !e.id && e.slot === me.slot) this.fightUntil = this.bossUntil = 0;
       if (!this.level.fx) continue;
       const far = Math.hypot(e.x - me.x, e.z - me.z);
       const close = ['hit', 'swing', 'die', 'hurt', 'dodge', 'arrow', 'slam', 'boss', 'gather'].includes(e.k);
@@ -216,6 +216,9 @@ export class Sound {
       case 'coin': case 'quest': case 'done': case 'fail': case 'dawn': case 'night': case 'raid': case 'down': case 'revive':
       case 'goal': case 'craft': case 'chapter': case 'boss': case 'arrow': case 'way': case 'travel': case 'dodge':
         return e.k;
+      case 'mend': return mine ? undefined : null;
+      case 'rank': return mine ? 'level' : null;
+      case 'perfect': case 'art': return mine ? undefined : null;
       default: return null;
     }
   }
@@ -248,6 +251,10 @@ export class Sound {
         this.hiss(400, 1800, 0.22, 0.28); this.tone('triangle', 300, 600, 0.18, 0.18); break;
       case 'boss': this.tone('sawtooth', 90, 60, 0.8, 0.3); break;
       case 'slam': this.tone('sawtooth', 90, 35, 0.35, 0.35); this.hiss(500, 80, 0.3, 0.35); break;
+      case 'mend': this.tune([7, 12, 16], 0.07, 0.14); break;
+      case 'perfect': this.tone('triangle', 1175, 1760, 0.16, 0.22); this.tone('sine', 1760, 2350, 0.3, 0.12, 0.05); break;
+      case 'art':
+        this.tone('sawtooth', e.id === 'hammer' || e.id === 'axe' ? 130 : 520, e.id === 'hammer' || e.id === 'axe' ? 32 : 180, 0.5, 0.34); this.hiss(e.id === 'daggers' ? 3200 : 2200, 160, 0.42, 0.4); this.tune([12, 19, 24], 0.05, 0.14); break;
       case 'arrow': this.hiss(2600, 900, 0.09, 0.15); break;
       case 'drink': if (e.slot === slot) this.tune([2, 9, 14], 0.08, 0.18); break;
     }

@@ -384,6 +384,7 @@ export function lookOf(a: Actor): Looks {
     case 'chief': return beast((ink) => person({ shirt: 0x3a2a40, skin: SKIN[2], hair: HAIR[5], hat: 'helm', tool: 'axe', cloak: 0x8c2a30 }, ink), 1.75);
     case 'hollow': return beast((ink) => hollow(ink, false));
     case 'king': return beast((ink) => hollow(ink, true), 2.2);
+    case 'hunter': return beast((ink) => person({ shirt: 0x3a3f55, skin: SKIN[1], hair: HAIR[2], hat: 'brim', tool: 'sword', cloak: 0x1f2436 }, ink), 1.08);
     case 'boar': return beast(boar, 1.2);
     case 'spider': return beast((ink) => spider(ink), 1);
     case 'broodmother': return beast((ink) => spider(ink, 0x5a2a46, 0xff5a7a, true), 2.7);

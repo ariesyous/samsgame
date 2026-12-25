@@ -44,6 +44,8 @@ export const UNIQUES: Record<string, Unique> = {
   roc: { name: 'Skyrender', slot: 'weapon', type: 'spear', tier: 11, affix: [['haste', 20], ['crit', 16], ['swift', 10]], text: 'A feather, if you squint. A long, sharp feather.' },
   colossus: { name: 'The Foreman’s Heart', slot: 'charm', tier: 12, affix: [['haste', 18], ['focus', 24], ['might', 20]], text: 'Still ticking. Still disappointed in you.' },
   unlit: { name: 'Nightfall and Morning', slot: 'weapon', type: 'daggers', tier: 13, affix: [['crit', 22], ['leech', 8], ['might', 30], ['haste', 14]], text: 'One is dark. One is not. They do not like each other.' },
+  hands: { name: 'Coat of Many Hands', slot: 'armour', tier: 8, affix: [['life', 320], ['focus', 16], ['swift', 8]], text: 'Every one of them sewed a piece. You can tell which piece was the smith’s.' },
+  shadows: { name: 'Hood of Long Shadows', slot: 'helm', tier: 8, affix: [['might', 22], ['crit', 12], ['luck', 20]], text: 'Doors open before you knock. Mostly the back ones.' },
   deep10: { name: 'Delver’s Lantern', slot: 'charm', tier: 9, affix: [['luck', 40], ['life', 260], ['focus', 18]], text: 'It shows you what is there, which is not always a kindness.' },
   deep20: { name: 'Doorwarden’s Coat', slot: 'armour', tier: 12, affix: [['life', 420], ['might', 18], ['focus', 20]], text: 'Somebody stood at the bottom and held it shut from the other side.' },
   deep30: { name: 'Bottomless', slot: 'weapon', type: 'axe', tier: 13, affix: [['might', 38], ['leech', 9], ['luck', 30]], text: 'You can hear the depth in it when you swing.' },
@@ -80,7 +82,7 @@ export const plainItem = (id: number, slot: Slot, tier: number, type: WeaponType
   ({ id, slot, ...(slot === 'weapon' ? { type } : {}), tier, rarity: 0, plus: 0, affix: [] });
 
 export function itemName(i: Item): string {
-  const base = i.unique ? UNIQUES[i.unique].name : i.slot === 'weapon' ? `${METAL[i.tier]} ${HANDLING[i.type!].name}` : i.slot === 'armour' ? COAT[i.tier] : i.slot === 'helm' ? HELM[i.tier] : CHARM[i.tier];
+  const base = i.of ? `${i.of}’s keepsake` : i.unique ? UNIQUES[i.unique].name : i.slot === 'weapon' ? `${METAL[i.tier]} ${HANDLING[i.type!].name}` : i.slot === 'armour' ? COAT[i.tier] : i.slot === 'helm' ? HELM[i.tier] : CHARM[i.tier];
   return i.plus ? `${base} +${i.plus}` : base;
 }
 const temper = (i: Item) => 1 + 0.08 * i.plus;

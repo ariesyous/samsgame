@@ -71,8 +71,8 @@ export class Host {
       if (w.rev !== this.sentRev && this.ticks % 30 === 0) { this.sentRev = w.rev; this.all({ k: 'world', world: w }); }
       const r = (v: number) => Math.round(v * 100) / 100;
       this.all({
-        k: 'snap', time: w.time, village: w.village, chapter: w.chapter, step: w.step, tally: w.tally, wave: w.wave, deep: w.deep, zones: w.zones, players: w.players.map(({ bag, sold, ...p }) => p), events: this.events,
-        actors: w.actors.map((a) => [a.id, r(a.x), r(a.z), r(a.facing), a.hp, a.state, a.dead ? r(a.deadT) : -1, r(a.hurtT), a.say]),
+        k: 'snap', time: w.time, village: w.village, chapter: w.chapter, step: w.step, tally: w.tally, wave: w.wave, scene: w.scene, deep: w.deep, zones: w.zones, players: w.players.map(({ bag, sold, ...p }) => p), events: this.events,
+        actors: w.actors.map((a) => [a.id, r(a.x), r(a.z), r(a.facing), a.hp, a.state, a.dead ? r(a.deadT) : -1, r(a.hurtT), a.say, a.downT ? r(a.downT) : 0]),
       });
     }
     this.events = [];
@@ -103,15 +103,16 @@ export class Guest {
     else if (m.k === 'snap') {
       const w = this.world, mine = this.me;
       w.time = m.time as number; w.village = m.village as World['village'];
-      w.chapter = m.chapter as number; w.step = m.step as number; w.tally = m.tally as number; w.wave = m.wave as number; w.deep = m.deep as World['deep']; w.zones = m.zones as World['zones'];
+      w.chapter = m.chapter as number; w.step = m.step as number; w.tally = m.tally as number; w.wave = m.wave as number; w.scene = m.scene as World['scene']; w.deep = m.deep as World['deep']; w.zones = m.zones as World['zones'];
       // Bags are only sent with the whole world, so keep the ones we have.
       w.players = (m.players as Player[]).map((p) => { const had = w.players.find((q) => q.slot === p.slot); return { ...p, bag: had?.bag ?? [], ...(had?.sold ? { sold: had.sold } : {}) }; });
       if (mine) this.adopt(mine);
       const here = new Set<string>();
-      for (const [id, x, z, facing, hp, state, deadT, hurtT, say] of m.actors as [string, number, number, number, number, World['actors'][number]['state'], number, number, string][]) {
+      for (const [id, x, z, facing, hp, state, deadT, hurtT, say, downT] of m.actors as [string, number, number, number, number, World['actors'][number]['state'], number, number, string, number][]) {
         const a = w.actors.find((q) => q.id === id); if (!a) continue;
         here.add(id);
         Object.assign(a, { x, z, facing, hp, state, dead: deadT >= 0, deadT: Math.max(0, deadT), hurtT, say });
+        if (downT) a.downT = downT; else delete a.downT;
       }
       w.actors = w.actors.filter((a) => here.has(a.id));
       this.events.push(...(m.events as Ev[]));

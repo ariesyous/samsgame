@@ -11,6 +11,7 @@ import { command, smalltalk } from './sim/orders';
 import { CHAPTERS } from './sim/rpg';
 import { loadWorld, parse, serialize, storeWorld } from './sim/save';
 import { Btn, byId, type Ev, hour, TICK, type World } from './sim/types';
+import { atPeace } from './sim/paths';
 import { addPlayer, createWorld, hostileToPlayer, removePlayer, step, useTarget } from './sim/world';
 import { type App, Hud } from './ui/hud';
 
@@ -140,7 +141,7 @@ function enter(w: World) {
   input.capture();
   hud.toast(`Day ${Math.floor(w.time) + 1} in Emberwick`);
   // A hero from before the world grew is told what is new, once.
-  if (w.grew && !guest) { delete w.grew; hud.news(w); }
+  if ((w.grew || w.stirred) && !guest) { const grew = !!w.grew; delete w.grew; delete w.stirred; if (grew) hud.news(w, () => hud.stirred()); else hud.stirred(); }
   void keep();
 }
 
@@ -180,6 +181,7 @@ function report(list: Ev[]) {
     const mine = e.slot === undefined || e.slot === p.slot;
     if (e.k === 'quest') { if (mine) hud.toast(e.slot === undefined ? `New mission: ${e.text}` : e.text!); }
     else if (e.k === 'level') { if (mine) hud.banner(e.text!); }
+    else if (e.k === 'die' && e.n) hud.hush = 4;
     else if (e.k === 'goal') { hud.banner(e.text!); if (!guest) void keep(); }
     else if (e.k === 'chapter') { const c = CHAPTERS[world.chapter - 1]; hud.banner(e.text!, c?.intro, 9); if (!guest) void keep(); }
     else if (e.k === 'boss') hud.toast(e.text!, 'bad');
@@ -192,14 +194,15 @@ function report(list: Ev[]) {
     else if (e.k === 'deep') hud.banner(e.text!);
     else if (e.k === 'travel') { if (mine) { view.cam.snap(p); hud.toast(`You travel to ${e.text}`); } }
     else if (e.k === 'done') hud.toast(e.text!, 'good');
-    else if (e.k === 'fail') hud.toast(`Failed: ${e.text}`, 'bad');
+    else if (e.k === 'fail') hud.toast(e.text!, 'bad');
     else if (e.k === 'raid') hud.toast(e.text!, 'bad');
     else if (e.k === 'dawn') {
-      hud.toast(e.text!);
       if (!guest) { dress(world); void keep(); }
-      const lastNews = world.chronicle[world.chronicle.length - 1]; if (lastNews) hud.toast(lastNews.text, lastNews.tone);
+      hud.morning(e.text!, list.filter((x) => x.id === 'dues' && x.slot === p.slot).map((x) => x.text!));
+    } else if (e.id === 'dues') { /* told over breakfast */
     } else if ((e.k === 'toast' || e.k === 'coin') && mine && e.text) hud.toast(e.text);
-    else if (e.k === 'down' && !mine) hud.toast(e.text!, 'bad');
+    else if (e.k === 'rank' && mine) { const [name, text] = e.text!.split('|'); hud.banner(name, text, 6); }
+    else if (e.k === 'down' && (e.id || !mine)) hud.toast(e.text!, 'bad');
     else if (e.k === 'revive') hud.toast(e.text!, 'good');
     if (e.k === 'hurt' && e.slot === p.slot && input.device === 'touch' && navigator.userActivation?.hasBeenActive) navigator.vibrate?.(40);
   }
@@ -232,10 +235,11 @@ input.onMap = () => { if (!playing) return; if (hud.open === 'map') app.resume()
 input.onBag = () => { if (!playing) return; if (hud.open === 'bag') app.resume(); else if (!hud.open || hud.open === 'menu' || hud.open === 'map' || hud.open === 'journal') hud.bag(); };
 /** Mark whichever foe was clicked or tapped, so your blows go to it. */
 input.onTap = (x, y) => {
-  if (!playing || hud.open || !world) return;
+  const p = me();
+  if (!playing || hud.open || !world || !p) return;
   let best = '', bd = input.device === 'touch' ? 60 : 44;
   for (const a of world.actors) {
-    if (!hostileToPlayer(a)) continue;
+    if (!hostileToPlayer(a, p) && !atPeace(a, p)) continue;
     const s = view.screen(a.x, 1.1, a.z); if (!s) continue;
     const d = Math.hypot(s.x - x, s.y - y);
     if (d < bd) { bd = d; best = a.id; }
