@@ -1,22 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { cleanSeed, isWater, makeMap, POOL_RIM } from '../src/sim/gen';
-import { openQuests } from '../src/sim/life';
-import { CHAPTERS, favoursDone } from '../src/sim/rpg';
 import { parse, serialize } from '../src/sim/save';
-import { byId, Btn, DAY, living, NO_INPUT, TICK, type World } from '../src/sim/types';
+import { byId, Btn, living, NO_INPUT, type World } from '../src/sim/types';
 import { addPlayer, advanceTime, createWorld, move, step } from '../src/sim/world';
 import { bot, forget } from './bot';
+import { sound } from './campaign';
 
 const SEEDS = Array.from({ length: 40 }, (_, i) => cleanSeed(`T${String(i).padStart(4, '0').replace(/[01]/g, 'A')}`));
 /** Whole days pass, raids and all. */
 const run = (w: World, days: number) => { for (let i = 0; i < days; i++) { advanceTime(w, 1); w.events = []; } };
-
-function sound(w: World) {
-  const ids = w.actors.map((a) => a.id);
-  expect(new Set(ids).size).toBe(ids.length);
-  for (const v of Object.values(w.village)) { expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(100); }
-  for (const q of openQuests(w)) { if (q.kind === 'rescue' || q.kind === 'bounty') expect(byId(w, q.target)).toBeTruthy(); }
-}
 
 describe('seeds', () => {
   it('reads codes however they are typed', () => {
@@ -68,20 +60,6 @@ describe('the living village', () => {
 });
 
 describe('playing', () => {
-  it('can be played from the first morning to the last boss', () => {
-    for (const seed of ['EMB2-ABCDE', 'EMB2-PQRST']) {
-      const w = createWorld(seed); const p = addPlayer(w, 0, 'Bot');
-      let was = '';
-      const t0 = Date.now();
-      for (let n = 0; n < (DAY * 60) / TICK && w.chapter <= CHAPTERS.length; n++) {
-        step(w, { 0: bot(w, n) }); w.events = [];
-        const now = `${w.chapter}.${w.step}`;
-        if (now !== was) { was = now; console.log(seed, now, 'day', w.time.toFixed(1), 'level', p.level, 'hp', p.max, 'weapon', p.gear.weapon?.tier, 'armour', p.gear.armour?.tier, 'potions', p.potions, 'coin', p.coin, 's', ((Date.now() - t0) / 1000).toFixed(0)); }
-      }
-      expect({ seed, chapter: w.chapter, step: w.step }).toEqual({ seed, chapter: CHAPTERS.length + 1, step: 0 });
-      expect(favoursDone(w)).toBeGreaterThanOrEqual(18); expect(w.ways).toHaveLength(11); sound(w);
-    }
-  }, 400000);
   it('brings a fallen player back with a penalty', () => {
     const w = createWorld(SEEDS[2]); const p = addPlayer(w, 0, 'Ash');
     p.coin = 50; p.mats.wood = 7; p.x = 20; p.z = 20; p.hp = 0; p.downT = 0.1;

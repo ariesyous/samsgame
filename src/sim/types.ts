@@ -29,7 +29,7 @@ export type BossKind = (typeof BOSSES)[number];
 export type MobKind =
   | 'wolf' | 'dire' | 'bandit' | 'archer' | 'hollow'
   | 'boar' | 'spider' | 'bogling' | 'spitter' | 'frostwolf' | 'yeti' | 'wisp' | 'imp' | 'cinder' | 'revenant' | 'shade'
-  | 'stag' | 'lion' | 'crab' | 'siren' | 'drowned' | 'harpy' | 'golem' | 'wasp' | 'sentry' | 'voidling' | 'seer' | 'titan';
+  | 'stag' | 'lion' | 'crab' | 'siren' | 'drowned' | 'harpy' | 'golem' | 'wasp' | 'sentry' | 'voidling' | 'seer' | 'titan' | 'hunter';
 export type Kind = 'villager' | MobKind | BossKind;
 
 export const JOBS = ['farmer', 'woodcutter', 'guard', 'trader', 'healer', 'smith'] as const;
@@ -62,6 +62,8 @@ export interface Item {
   unique?: string;
   /** Marked by its owner to be kept, so it is never sold or broken down along with the rest. */
   keep?: boolean;
+  /** Whose it was. What someone who walked with you leaves behind. */
+  of?: string;
 }
 export type Gear = Record<Slot, Item | null>;
 
@@ -111,6 +113,30 @@ export interface Actor extends Point {
   lvl?: number; might?: number;
   /** Came up through the door in the ruins. It wants the heroes and nobody else. */
   deep?: boolean;
+  /** The player they are walking with, as "p:Name", and the health they had before they set out. */
+  with?: string; base?: number;
+  /** Seconds left in which someone who walks with you can still be got up, how far along that is, and who put them down. */
+  downT?: number; reviveT?: number; felled?: string;
+  /** Who their next blow is for. */
+  aim?: string;
+  /** World time when they last got you back on your feet. */
+  saved?: number;
+  /** Seconds until they next have something to say on the road, and how much of it they have said. */
+  hushT?: number; told?: number;
+  /** Here for one fight only, and going home after it. */
+  aid?: boolean;
+  /** Has paid up at least once. While `stand` is set they are fighting that player over it, and will give in rather than die. */
+  robbed?: boolean; stand?: string;
+  /** One of the people from over the river, and whether they keep the camp running. */
+  outlaw?: boolean; crew?: boolean;
+  /** The player this hunter was paid to find, as "p:Name", and the coin that goes with the one who leads them. */
+  hunts?: string; purse?: number;
+  /** What they are there for, in something the story has staged. */
+  part?: 'caller' | 'pins' | 'ward' | 'siege';
+  /** On fire: for how long, how much of it a second, and whose doing it was. */
+  fireT?: number; fireD?: number; fireBy?: string;
+  /** Seconds for which its armour is cracked, so everything hurts it more. */
+  crackT?: number;
 }
 
 export interface Player extends Point {
@@ -119,6 +145,8 @@ export interface Player extends Point {
   atkT: number; atkCd: number; chain: number; chainT: number; struck: boolean;
   dodgeT: number; dodgeCd: number; dx: number; dz: number;
   hurtT: number; invuln: number; weakT: number; potionT: number;
+  /** How near you are to your weapon's great stroke, out of 100, and how long the next blow is sure to tell. */
+  edge: number; riposteT: number;
   /** Harm a ward will still take for you, and how long it lasts. */
   shield: number; shieldT: number;
   /** On the open road with no foe about, on a horse from the stables. */
@@ -140,6 +168,10 @@ export interface Player extends Point {
   cds: number[]; leapT: number;
   /** The foe you have picked out, if any. */
   focus: string;
+  /** What people make of you: good done, and fear earned. The ranks of each that have paid out, like "trust2". */
+  trust: number; dread: number; claimed: string[];
+  /** How badly somebody wants you caught. At 3, hunters set out. */
+  wanted: number;
   pack: (Point & { coin: number; mats: Mats }) | null;
   prev: number;
   moving: boolean;
@@ -168,7 +200,9 @@ export interface QuestIdea { kind: QuestKind; giver: string; target: string; tit
 
 /** A posting on the board by the hearth. There are always more. */
 export interface Bounty {
-  id: number; kind: 'cull' | 'elite' | 'gather';
+  id: number; kind: 'cull' | 'elite' | 'gather' | 'shake' | 'raid';
+  /** From the board at the bandit camp. */
+  camp?: boolean;
   title: string;
   foe?: MobKind; res?: Res;
   /** For a named beast: where it lurks and what it is called. */
@@ -189,11 +223,17 @@ export type NodeKind = Exclude<Res, 'pelt'>;
 export interface Node extends Point { id: number; kind: NodeKind; left: number; back: number }
 /** A patch of ground about to be hit: stand clear. `fx,fz` is where an arrow flies from. What is 'sky' falls out of it, and what the land does is 'land'. */
 export interface Zone extends Point { r: number; t: number; dur: number; damage: number; kind: 'slam' | 'arrow' | 'bolt' | 'sky' | 'land' | 'dawn'; fx: number; fz: number; side: Side; by: string }
+/** Something the village is waiting for you to settle, and who it is about. */
+export interface Choice { kind: string; who: string[]; until: number }
+/** Something you settled that is not done with you yet. `by` is "p:Name". */
+export interface Echo { kind: 'mended' | 'grudge' | 'cache' | 'thanks' | 'named' | 'trained'; who: string; name: string; by: string; due: number }
+/** Something the story is staging: who it is about and where, how far on it is, and how long until the next thing. `gate` is what is left of it, out of 100. */
+export interface Scene { k: 'shout' | 'walk' | 'hold'; who?: string; land?: number; n: number; t: number; gate?: number }
 /** Where each villager's own quest has got to: 0 to ask, 1 doing, 2 to ask again, 3 doing, and so on. */
 export interface Story { stage: number; have: number; at?: Point; carrier?: number }
 
 export type EvKind = 'swing' | 'hit' | 'hurt' | 'dodge' | 'die' | 'coin' | 'quest' | 'done' | 'fail' | 'dawn' | 'night' | 'raid' | 'down' | 'revive' | 'say' | 'toast'
-  | 'lamp' | 'ward' | 'deep' | 'gather' | 'level' | 'goal' | 'chapter' | 'boss' | 'arrow' | 'slam' | 'craft' | 'drink' | 'won' | 'loot' | 'skill' | 'way' | 'travel';
+  | 'lamp' | 'ward' | 'deep' | 'gather' | 'level' | 'goal' | 'chapter' | 'boss' | 'arrow' | 'slam' | 'craft' | 'drink' | 'won' | 'loot' | 'skill' | 'way' | 'travel' | 'mend' | 'rank' | 'perfect' | 'art';
 export interface Ev extends Point { k: EvKind; text?: string; slot?: number; id?: string; n?: number; fx?: number; fz?: number; crit?: boolean }
 
 /** A trip down through the door in the ruins. Each depth is a few waves, then something large. */
@@ -254,11 +294,22 @@ export interface World {
   slain: Partial<Record<BossKind, number>>;
   /** Camp index to the world time it fills again. */
   camps: Record<number, number>;
+  scene?: Scene;
   /** Ticks up whenever something slow-changing does, so co-op only resends it then. */
   rev: number;
   spawnT: number; towerT: number; raidDay: number; duskDay: number;
-  /** Set once when an older save is brought into a bigger world. */
-  grew?: boolean;
+  /** What has been done that the story takes in place of favours: 'home', or a land's number. */
+  deeds: Record<string, number>;
+  /** What the village is asking, what you last told it, and what has yet to come of it. */
+  choice?: Choice; settled?: { title: string; text: string }; echoes: Echo[];
+  /** Raiders seen at dusk, and when they reach the farms. `lead` is somebody with a grudge. */
+  coming?: { at: number; n: number; lead?: string };
+  /** How many the raiders have killed tonight. */
+  toll: number;
+  /** Whoever sits in the chief's old chair, as "p:Name". The camp is open while someone does. */
+  seat?: string;
+  /** Set once when an older save is brought into a bigger world, or into one where people take sides. */
+  grew?: boolean; stirred?: boolean;
   /** What just happened. Cleared every step. */
   events: Ev[];
 }
@@ -268,7 +319,7 @@ export const day = (w: World) => Math.floor(w.time);
 export const hour = (w: World) => w.time - Math.floor(w.time);
 export const isNight = (w: World) => hour(w) > 0.68;
 /** The people of Emberwick itself. Waystation folk out in the lands are not counted among them. */
-export const living = (w: World) => w.actors.filter((a) => !a.dead && a.side === 'village' && a.land === undefined);
+export const living = (w: World) => w.actors.filter((a) => !a.dead && a.side === 'village' && a.kind === 'villager' && a.land === undefined && a.part !== 'ward');
 export const byId = (w: World, id: string) => w.actors.find((a) => a.id === id);
 export const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 export const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);

@@ -2,12 +2,16 @@
  * The village's life: deeds, relationships, the three village numbers, raids, missions and the chronicle.
  * Everything here works on plain data and can run without anyone playing.
  */
-import { FOES } from './foes';
+import { dawnChoice, dawnEchoes } from './choices';
+import { grow } from './deep';
+import { FOES, grownTo } from './foes';
 import { freshName, makeActor, makeMap, makeVillager } from './gen';
 import { nextRandom, pick, range } from './rng';
+import { LANDS } from './lands';
+import { dawnDues, moveIn, praise, priceOn, rankOf, staffCamp } from './paths';
 import { fillBoard, gainXp } from './rpg';
 import {
-  type Actor, byId, clamp, day, type Ev, type EvKind, isBoss, type Job, type Kind, living, type Plan, type Player, type Point, QUEST_KINDS, type Quest, type QuestIdea, type Verb, VERBS, type World,
+  type Actor, byId, clamp, day, type Ev, type EvKind, isBoss, type Job, type Kind, living, type Plan, type Player, type Point, QUEST_KINDS, type Quest, type QuestIdea, type Verb, VERBS, type Village, type World,
 } from './types';
 
 export const playerKey = (p: { name: string }) => 'p:' + p.name;
@@ -19,7 +23,12 @@ export function note(w: World, text: string, tone: 'good' | 'bad' | 'info' = 'in
 }
 export function remember(a: Actor, text: string) { a.memory.push(text); if (a.memory.length > 8) a.memory.shift(); }
 export function feel(a: Actor, id: string, delta: number) { a.rel[id] = clamp(Math.round((a.rel[id] ?? 0) + delta), -100, 100); }
-const shift = (w: World, k: keyof World['village'], d: number) => { w.village[k] = clamp(Math.round((w.village[k] + d) * 10) / 10, 0, 100); };
+/** Push one of the village's three numbers. The nearer it is to full, or to empty, the less a push does. */
+export const shift = (w: World, k: keyof World['village'], d: number) => { const v = w.village[k], room = Math.min(1, d > 0 ? (100 - v) / 55 : v / 35); w.village[k] = clamp(Math.round((v + d * room) * 10) / 10, 0, 100); };
+/** What level of trouble the story has stirred up by now. */
+export const chapterLevel = (w: World) => [2, 5, 8, 12, 15, 19, 24, 29, 36, 41, 45, 49, 54, 58][Math.min(w.chapter, 14) - 1];
+/** How much sturdier the village's own defences have become to match it. */
+export const sturdy = (w: World) => Math.max(1, 1.5 * grownTo('hollow', chapterLevel(w)).hp);
 const deed = (a: Actor, d: number) => { a.virtue = clamp(a.virtue + d, -100, 100); };
 export const nameOf = (w: World, id: string) => (id.startsWith('p:') ? id.slice(2) : byId(w, id)?.name ?? 'someone');
 const say = (a: Actor, text: string, t = 6) => { a.say = text; a.sayT = t; };
@@ -28,9 +37,9 @@ const say = (a: Actor, text: string, t = 6) => { a.say = text; a.sayT = t; };
 
 export function kill(w: World, a: Actor, killer: string) {
   if (a.dead) return;
-  a.dead = true; a.deadT = 0; a.hp = 0; a.state = 'idle'; a.raid = false; a.say = '';
-  emit(w, 'die', a, { id: a.id });
-  if (a.side !== 'village' && !a.persona) {
+  a.dead = true; a.deadT = 0; a.hp = 0; a.state = 'idle'; a.raid = false; a.say = ''; delete a.with; delete a.downT;
+  emit(w, 'die', a, { id: a.id, ...(isBoss(a.kind) ? { n: 1 } : {}) });
+  if (a.kind !== 'villager') {
     if (isBoss(a.kind)) { note(w, `${nameOf(w, killer)} brought down ${a.name}.`, 'good'); shift(w, 'safety', 12); shift(w, 'morale', 10); }
     return;
   }
@@ -42,7 +51,7 @@ export function kill(w: World, a: Actor, killer: string) {
       if (byPlayer) feel(o, killer, -35);
       if ((o.rel[a.id] ?? 0) > 25) { remember(o, `${a.name}, my friend, was killed by ${nameOf(w, killer)}.`); if (killer) feel(o, killer, -30); }
     }
-  } else note(w, `${a.name}, who once lived in Emberwick, died a bandit.`, 'info');
+  } else note(w, a.outlaw ? `${a.name} the ${a.job} died over the river, at the camp.` : `${a.name}, who once lived in Emberwick, died a bandit.`, 'info');
   w.rev++;
 }
 
@@ -52,13 +61,13 @@ const needsTarget: Partial<Record<Verb, 'villager' | 'anyone'>> = { befriend: 'a
 
 /** Whether this deed makes sense right now. Plans from a model pass through here like any other. */
 export function validPlan(w: World, a: Actor, plan: { verb: string; target: string }): boolean {
-  if (a.dead || a.side !== 'village' || a.state === 'held' || !VERBS.includes(plan.verb as Verb)) return false;
+  if (a.dead || a.with || a.side !== 'village' || a.state === 'held' || !VERBS.includes(plan.verb as Verb)) return false;
   const verb = plan.verb as Verb, need = needsTarget[verb];
   if (need) {
     const t = plan.target;
     const isPlayer = t.startsWith('p:') && w.players.some((p) => playerKey(p) === t);
     const other = byId(w, t);
-    if (!(other && other !== a && !other.dead && other.side === 'village') && !(need === 'anyone' && isPlayer)) return false;
+    if (!(other && other !== a && !other.dead && other.side === 'village' && (verb !== 'attack' || !other.with)) && !(need === 'anyone' && isPlayer)) return false;
   }
   if (verb === 'attack') return (a.rel[plan.target] ?? 0) <= -45 && a.virtue < 0;
   if (verb === 'desert') return (a.virtue < -20 || w.village.morale < 35) && living(w).length > 5;
@@ -92,8 +101,8 @@ export function scriptedPlan(w: World, a: Actor): Plan {
   return { verb: hit?.[1] ?? 'work', target: hit?.[2] ?? '', say: '' };
 }
 
-export function perform(w: World, a: Actor, plan: Plan) {
-  if (!validPlan(w, a, plan)) return;
+export function perform(w: World, a: Actor, plan: Plan, forced = false) {
+  if (!forced && !validPlan(w, a, plan)) return;
   const t = plan.target ? byId(w, plan.target) : undefined, tn = plan.target ? nameOf(w, plan.target) : '';
   if (plan.say) say(a, plan.say, 20);
   switch (plan.verb) {
@@ -149,21 +158,38 @@ export function spawn(w: World, kind: Kind, at: Point, jitter = 0): Actor {
 }
 export const spawnWolf = (w: World) => spawn(w, 'wolf', makeMap(w.seed).places.forest, 12);
 
-function newcomer(w: World) {
+/** Hand someone a spear and somewhere to stand with it. */
+export function enlist(w: World, a: Actor) {
+  const f = makeMap(w.seed).places.farm;
+  a.job = 'guard'; a.post = { x: f.x * 0.75 + range(w, -3, 3), z: f.z * 0.75 + range(w, -3, 3) }; drill(w); w.rev++;
+}
+/** The guards keep pace with whatever the story has woken, so nobody has to stay home and mind them. */
+export function drill(w: World) {
+  const g = grownTo('hollow', chapterLevel(w)), max = Math.round(Math.max(90, 125 * g.hp) * (w.built.includes('yard') ? 1.4 : 1));
+  for (const a of living(w)) if (a.job === 'guard' && !a.with && !a.stand && a.max !== max) { a.hp = Math.round((a.hp / a.max) * max); a.max = max; a.might = Math.round(sturdy(w) * 100) / 100; }
+}
+
+export function newcomer(w: World, as?: Job, quiet = false) {
   const folk = living(w);
   const count = (j: Job) => folk.filter((a) => a.job === j).length;
   const want: Record<Job, number> = { farmer: 4, guard: 3, woodcutter: 2, trader: 1, healer: 1, smith: 1 };
-  const job = (Object.keys(want) as Job[]).sort((a, b) => count(a) / want[a] - count(b) / want[b])[0];
+  const job = as ?? (Object.keys(want) as Job[]).sort((a, b) => count(a) / want[a] - count(b) / want[b])[0];
   const id = 'v' + w.nextId++;
   const name = freshName(w, new Set(w.actors.map((a) => a.name)));
   const a = makeVillager(w, makeMap(w.seed), id, name, job, folk.filter((x) => x.ai).length < 4, w.nextId);
+  // They came because of what they had heard about you.
+  for (const p of w.players) a.rel[playerKey(p)] = 24;
   w.actors.push(a);
-  note(w, `${name}, a ${job}, has come to live in Emberwick.`, 'good');
+  if (!quiet) note(w, `${name}, a ${job}, has come to live in Emberwick.`, 'good');
+  if (job === 'guard') drill(w);
+  return a;
 }
 
 /** The village never ends. If too few are left, others come to take up the empty houses. The dead stay dead. */
 export function resettle(w: World) {
   if (living(w).length >= 3) return;
+  // Whoever emptied the houses may have people of their own to put in them.
+  if (moveIn(w)) { w.village.food = Math.max(w.village.food, 45); w.village.safety = Math.max(w.village.safety, 45); w.village.morale = Math.max(w.village.morale, 50); w.rev++; return; }
   for (let i = living(w).length; i < 6; i++) newcomer(w);
   w.village.food = Math.max(w.village.food, 45); w.village.safety = Math.max(w.village.safety, 40); w.village.morale = Math.max(w.village.morale, 40);
   note(w, 'The houses stood nearly empty, until a wagon train saw the smoke and stayed.', 'info');
@@ -178,17 +204,17 @@ export function validIdea(w: World, i: QuestIdea): boolean {
   if (!QUEST_KINDS.includes(i.kind) || i.kind === 'defend') return false;
   if (openQuests(w).some((q) => q.kind === i.kind)) return false;
   const giver = byId(w, i.giver), target = byId(w, i.target);
-  if (!giver || giver.dead || giver.side !== 'village' || giver.state === 'held') return false;
-  if (i.kind === 'rescue') return !!target && target !== giver && !target.dead && target.side === 'village' && target.state !== 'held';
-  if (i.kind === 'bounty') return !!target && !target.dead && target.side === 'bandit' && !!target.persona && !target.raid;
+  if (!giver || giver.dead || giver.with || giver.side !== 'village' || giver.state === 'held') return false;
+  if (i.kind === 'rescue') return !!target && target !== giver && !target.dead && target.side === 'village' && !target.with && target.state !== 'held';
+  if (i.kind === 'bounty') return !!target && !target.dead && target.side === 'bandit' && !!target.persona && !target.raid && !target.outlaw && !target.with;
   return true;
 }
 
 export function scriptedIdea(w: World): QuestIdea | null {
-  const folk = living(w).filter((a) => a.state !== 'held');
+  const folk = living(w).filter((a) => a.state !== 'held' && !a.with);
   if (folk.length < 2) return null;
   const giver = pick(w, folk), other = pick(w, folk.filter((a) => a !== giver));
-  const enemies = w.actors.filter((a) => !a.dead && a.side === 'bandit' && !a.raid && a.persona);
+  const enemies = w.actors.filter((a) => !a.dead && a.side === 'bandit' && !a.raid && a.persona && !a.outlaw && !a.with);
   const ideas: QuestIdea[] = [
     { kind: 'hunt', giver: giver.id, target: '', title: 'Wolves at the treeline', brief: `${giver.name} has heard howling close by. Thin out the pack in the forest.` },
     { kind: 'retrieve', giver: giver.id, target: '', title: `${giver.name}'s keepsake`, brief: `${giver.name} left something precious out in the wilds and dares not go back for it.` },
@@ -232,7 +258,7 @@ export function completeQuest(w: World, q: Quest, by?: Player) {
   const giver = byId(w, q.giver), target = byId(w, q.target);
   // Pay is for those who did the work, not for what the guards manage on their own.
   const earned = !!by || q.have > 0;
-  if (earned) for (const p of w.players) { p.coin += q.reward; gainXp(w, p, 30); }
+  if (earned) { for (const p of w.players) { p.coin += q.reward; gainXp(w, p, 30); } praise(w, by ?? w.players[0], q.kind === 'rescue' ? 5 : 3); }
   const who = by?.name ?? (earned ? w.players[0]?.name : undefined) ?? 'The guards';
   if (earned && giver && !giver.dead) { for (const p of w.players) feel(giver, playerKey(p), 25); remember(giver, `${who} did what I asked: ${q.title}.`); say(giver, 'Thank you. Truly.', 10); }
   if (q.kind === 'hunt') shift(w, 'safety', 10);
@@ -251,7 +277,7 @@ export function failQuest(w: World, q: Quest) {
   if (giver && !giver.dead) for (const p of w.players) feel(giver, playerKey(p), -8);
   if (q.kind === 'hunt') {
     shift(w, 'safety', -10);
-    const folk = living(w).filter((a) => a.job !== 'guard' && a.state !== 'held');
+    const folk = living(w).filter((a) => a.job !== 'guard' && a.state !== 'held' && !a.with);
     if (folk.length && nextRandom(w) < 0.3) { const v = pick(w, folk); note(w, `The wolves came for ${v.name}.`, 'bad'); kill(w, v, ''); }
     else note(w, 'The wolves grew bold. Nobody walks to the forest alone now.', 'bad');
   } else if (q.kind === 'rescue' && target && !target.dead) {
@@ -259,29 +285,46 @@ export function failQuest(w: World, q: Quest) {
     if (nextRandom(w) < 0.5) { note(w, `No one came for ${target.name}.`, 'bad'); kill(w, target, ''); }
     else { for (const p of w.players) feel(target, playerKey(p), -30); perform(w, target, { verb: 'desert', target: '', say: '' }); if (target.side === 'village') { target.x = target.home.x; target.z = target.home.z; shift(w, 'morale', -6); note(w, `${target.name} escaped the camp alone, and will not forget who stayed away.`, 'bad'); } }
   } else { shift(w, 'morale', -5); note(w, `${q.title}: nobody saw to it.`, 'bad'); }
-  emit(w, 'fail', q.spot, { text: q.title });
+  emit(w, 'fail', q.spot, { text: `Failed: ${q.title}` });
 }
 
 /* ───────────── night and dawn ───────────── */
 
 export function nightfall(w: World) {
   emit(w, 'night', { x: 0, z: 0 });
-  if (w.wave || day(w) < 1 || openQuests(w).some((q) => q.kind === 'defend') || nextRandom(w) > 0.14 + (100 - w.village.safety) / 220) return;
-  const m = makeMap(w.seed), n = Math.min(w.chapter, 3) + 1 + (nextRandom(w) < 0.35 ? 1 : 0);
-  let raiders: Actor[];
-  if (w.chapter >= 3) {
-    // Once the door is open it is the dead who come in the night.
-    const r = m.places.ruins, l = Math.hypot(r.x, r.z);
-    raiders = Array.from({ length: n - 1 }, () => spawn(w, 'hollow', { x: (r.x / l) * 38, z: (r.z / l) * 38 }, 4));
-  } else raiders = w.actors.filter((a) => !a.dead && a.kind === 'bandit').slice(0, n);
-  if (raiders.length < 2) return;
-  for (const a of raiders) a.raid = true;
-  w.raidDay = day(w);
-  const farm = m.places.farm, giver = living(w).find((a) => a.job === 'farmer') ?? living(w)[0];
-  const q: Quest = { id: w.nextId++, kind: 'defend', title: 'Raid on the farms', brief: 'Raiders are coming for the harvest. Stop them before dawn.', giver: giver?.id ?? '', target: '', spot: { ...farm }, need: raiders.length, have: 0, reward: 30, due: day(w) + 1, state: 'open', ai: false };
-  w.quests.push(q);
-  emit(w, 'raid', farm, { text: 'Raiders are coming for the farms!' });
+  // Some nights everybody is quick enough.
+  w.toll = nextRandom(w) < 0.5 ? 1 : 0; drill(w);
+  if (w.wave || day(w) < 1 || openQuests(w).some((q) => q.kind === 'defend')) return;
+  // Someone with a grudge does not wait to see how safe the village is.
+  const grudge = w.echoes.find((e) => e.kind === 'grudge' && e.due <= w.time), roll = nextRandom(w);
+  if (!grudge && (w.opened.truce !== undefined || roll > 0.14 + (100 - w.village.safety) / 220)) return;
+  if (grudge) w.echoes = w.echoes.filter((e) => e !== grudge);
+  const farm = makeMap(w.seed).places.farm, giver = living(w).find((a) => a.job === 'farmer') ?? living(w)[0];
+  const n = Math.min(6, 2 + Math.floor(w.chapter / 4) + (nextRandom(w) < 0.35 ? 1 : 0)) + Math.max(0, w.players.length - 1) + (grudge ? 1 : 0);
+  const lead = grudge ? grudge.name || 'Somebody you were rude to' : undefined;
+  if (grudge?.who) w.actors = w.actors.filter((a) => a.id !== grudge.who || a.dead || a.side !== 'bandit');
+  w.raidDay = day(w); w.coming = { at: w.time + 0.1, n, ...(lead ? { lead } : {}) };
+  w.quests.push({ id: w.nextId++, kind: 'defend', title: lead && grudge!.name ? `${lead} is coming back` : 'Raid on the farms', brief: 'Raiders are coming for the harvest. Stop them before dawn.', giver: giver?.id ?? '', target: '', spot: { ...farm }, need: n, have: 0, reward: 30 * w.chapter, due: day(w) + 1, state: 'open', ai: false });
+  emit(w, 'raid', farm, { text: lead && grudge!.name ? `${lead} is on the road with friends, and remembers you!` : 'Torches on the road! Raiders will be at the farms by dark.' });
   w.rev++;
+}
+
+/** The torches arrive. What carries them depends on how far the story has gone. */
+export function raidArrives(w: World) {
+  const c = w.coming; if (!c) return;
+  delete w.coming;
+  const m = makeMap(w.seed), level = chapterLevel(w), far = LANDS[w.chapter - 4];
+  // Bandits will not raid a village that belongs to someone they are afraid of. Wolves have never heard of you.
+  const tame = w.players.length > 0 && w.players.every((p) => rankOf(p, 'dread') >= 2);
+  const from = w.chapter < 3 && !tame ? m.places.camp : far ? m.places[far.beyond === 'farm' ? 'camp' : far.beyond] : w.chapter < 3 ? m.places.forest : m.places.ruins;
+  const l = Math.hypot(from.x, from.z), at = { x: (from.x / l) * 40, z: (from.z / l) * 40 };
+  const kinds: Kind[] = w.chapter < 3 ? [tame ? 'wolf' : 'bandit'] : far ? [far.mobs[0], far.mobs[0], far.mobs[1]] : ['hollow'];
+  for (let i = 0; i < c.n; i++) {
+    const a = grow(spawn(w, c.lead && !i ? 'hunter' : pick(w, kinds), at, 4), level, c.lead && !i ? 1.6 : w.chapter < 3 ? 0.8 : 0.7);
+    a.raid = true; a.side = a.side === 'village' ? 'bandit' : a.side;
+    if (c.lead && !i) { a.elite = true; a.name = c.lead; a.purse = w.players.length ? Math.round(Math.max(...w.players.map((p) => priceOn({ ...p, wanted: 2 })))) : 0; }
+  }
+  emit(w, 'raid', at, { text: 'The raiders are here!' }); w.rev++;
 }
 
 /** Whatever is left of last night's raid gets settled: the guards fight who they can, and the rest run off with loot. */
@@ -289,47 +332,60 @@ function settleRaid(w: World) {
   if (w.wave) return;
   const raiders = w.actors.filter((a) => a.raid && !a.dead);
   const q = w.quests.find((x) => x.kind === 'defend' && x.state === 'open');
-  const guards = living(w).filter((a) => a.job === 'guard' && a.state !== 'held');
+  const guards = living(w).filter((a) => a.job === 'guard' && a.state !== 'held' && !a.with);
   const has = (id: string) => w.built.includes(id);
   const odds = 0.45 + (has('tower') ? 0.2 : 0) + (has('brazier') ? 0.2 : 0) + (has('yard') ? 0.1 : 0);
   for (const g of guards) if (raiders.length && nextRandom(w) < odds) kill(w, raiders.pop()!, g.id);
   if (!raiders.length) { if (q) completeQuest(w, q); return; }
-  const soften = has('palisade') ? 0.5 : 1;
-  shift(w, 'food', -5 * raiders.length * soften); shift(w, 'safety', -4 * raiders.length * soften); shift(w, 'morale', -3 * raiders.length * soften);
+  const harm = Math.min(4, raiders.length) * (has('palisade') ? 0.5 : 1);
+  shift(w, 'food', -5 * harm); shift(w, 'safety', -4 * harm); shift(w, 'morale', -3 * harm);
   note(w, `Raiders got away with food from the farms.`, 'bad');
   const m = makeMap(w.seed);
   const standing = m.buildings.map((b, i) => [b, i] as const).filter(([b, i]) => (b.kind === 'house' || b.kind === 'barn') && !w.burnt.includes(i));
   if (!has('palisade') && standing.length && nextRandom(w) < 0.2) { const [b, i] = pick(w, standing); w.burnt.push(i); shift(w, 'morale', -5); note(w, `The raiders burned ${b.kind === 'barn' ? 'the barn' : 'a house'} to the ground.`, 'bad'); }
-  if (guards.length && nextRandom(w) < 0.14) { const g = pick(w, guards); note(w, `${g.name} fell holding the farms.`, 'bad'); kill(w, g, raiders[0].id); }
+  if (guards.length && !w.toll && nextRandom(w) < 0.14) { const g = pick(w, guards); note(w, `${g.name} fell holding the farms.`, 'bad'); kill(w, g, raiders[0].id); }
   // The dead crumble at first light. The living slink home.
-  for (const r of raiders) { r.raid = false; if (r.kind === 'hollow') w.actors.splice(w.actors.indexOf(r), 1); else { r.x = r.tx = m.places.camp.x + range(w, -5, 5); r.z = r.tz = m.places.camp.z + range(w, -5, 5); } }
+  for (const r of raiders) { r.raid = false; if (r.kind !== 'bandit' || r.elite) w.actors.splice(w.actors.indexOf(r), 1); else { r.x = r.tx = m.places.camp.x + range(w, -5, 5); r.z = r.tz = m.places.camp.z + range(w, -5, 5); } }
   if (q) failQuest(w, q);
 }
 
+/** Where food, safety and morale are heading: who is working, what stands, and how bad things are out there. */
+export function outlook(w: World): Village {
+  const folk = living(w), n = (j: Job) => folk.filter((a) => a.job === j && a.state !== 'held' && !a.with).length;
+  const bandits = w.actors.filter((a) => !a.dead && a.side === 'bandit' && a.pack === undefined && !a.outlaw).length;
+  const has = (id: string) => w.built.includes(id), dread = 1.6 * Math.min(12, w.chapter - 1);
+  const store = n('farmer') * 6 + (n('trader') && w.village.safety > 35 ? 6 : 0) + (has('granary') ? 5 : 0) + (has('market') ? 5 : 0);
+  const food = 55 * store / Math.max(1, folk.length * 2 + dread / 3);
+  const safety = 32 + n('guard') * 9 + n('smith') * 4 + n('woodcutter') * 2 + ['palisade', 'tower', 'brazier', 'yard'].filter(has).length * 5 - bandits * 1.5 - dread;
+  const morale = 46 + (w.village.food - 50) * 0.35 + (w.village.safety - 50) * 0.4 + (n('healer') ? 6 : 0) + (has('infirmary') ? 4 : 0) - dread / 4;
+  const fit = (v: number) => Math.round(clamp(v, 4, 88));
+  return { food: fit(food), safety: fit(safety), morale: fit(morale) };
+}
+/** What you have done for the village wears off over a few days, and so does what has been done to it. */
 function economy(w: World) {
-  const folk = living(w), n = (j: Job) => folk.filter((a) => a.job === j && a.state !== 'held').length;
-  const bandits = w.actors.filter((a) => !a.dead && a.side === 'bandit' && a.pack === undefined).length;
-  shift(w, 'food', n('farmer') * 6 + (n('trader') && w.village.safety > 35 ? 6 : 0) + (w.built.includes('granary') ? 4 : 0) + (w.built.includes('market') ? 4 : 0) - folk.length * 2);
-  shift(w, 'safety', n('guard') * 3 + n('smith') + n('woodcutter') * 0.5 - bandits * 1.4 - 4);
-  const { food, safety } = w.village;
-  shift(w, 'morale', (food > 45 ? 2 : food < 20 ? -8 : -1) + (safety > 50 ? 2 : safety < 25 ? -6 : -1) + (n('healer') ? 1 : 0) - 1);
+  const to = outlook(w);
+  for (const k of ['food', 'safety', 'morale'] as const) w.village[k] = Math.round((w.village[k] + (to[k] - w.village[k]) * 0.35) * 10) / 10;
 }
 
 export function newDay(w: World) {
-  const today = day(w);
+  const today = day(w), heard = new Set(w.chronicle), was = { ...w.village };
   settleRaid(w);
   for (const q of openQuests(w)) if (w.time >= q.due) failQuest(w, q);
   for (const a of living(w)) {
     if (a.dead || a.side !== 'village' || a.state === 'held') continue;
+    // Whoever is out with you has had their day already, and it has brought you closer.
+    if (a.with) { feel(a, a.with, 4); continue; }
     const planned = w.plans[a.id];
     perform(w, a, planned && validPlan(w, a, planned) ? planned : scriptedPlan(w, a));
     a.hp = Math.min(a.max, a.hp + 30); a.provoked = false;
   }
+  // By morning the guards have calmed down, and so have the bandits.
+  for (const a of w.actors) if (a.kind !== 'hunter') { if (a.provoked) a.provoked = false; delete a.stand; }
   w.plans = {};
-  economy(w);
+  economy(w); drill(w); dawnEchoes(w);
 
   if (w.village.morale > 50 && living(w).length < 12 && today % 3 === 0) newcomer(w);
-  resettle(w);
+  resettle(w); staffCamp(w); dawnDues(w);
   fillBoard(w, true);
   for (const [k, t] of Object.entries(w.opened)) if (t <= w.time) delete w.opened[k];
   // The camp draws new blood whether or not anyone is watching.
@@ -343,6 +399,10 @@ export function newDay(w: World) {
   w.ideas = [];
   while (open < 1) { const idea = scriptedIdea(w); if (!idea) break; addQuest(w, idea, false); open++; }
 
-  emit(w, 'dawn', { x: 0, z: 0 }, { text: `Day ${today + 1}` });
+  dawnChoice(w);
+  // What anyone would tell you over breakfast: the worst of it first, and never more than four things.
+  const news = w.chronicle.filter((e) => !heard.has(e)), rank = { bad: 0, good: 1, info: 2 };
+  const told = [...news].sort((a, b) => rank[a.tone] - rank[b.tone]).slice(0, 4), moved = (k: keyof Village) => { const d = Math.round(w.village[k]) - Math.round(was[k]); return `${k} ${Math.round(w.village[k])}${d ? ` (${d > 0 ? '+' : ''}${d})` : ''}`; };
+  emit(w, 'dawn', { x: 0, z: 0 }, { text: [`Day ${today + 1}`, `Village: ${moved('food')}, ${moved('safety')}, ${moved('morale')}`, ...news.filter((e) => told.includes(e)).map((e) => `${e.tone}|${e.text}`)].join('\n') });
   w.rev++;
 }

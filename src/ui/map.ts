@@ -101,8 +101,8 @@ function marks(g: CanvasRenderingContext2D, w: World, me: Player, at: (p: Point)
   if (detail && near) m.chests.forEach((c, i) => { if (chestShut(w, i)) draw(c, 'square', 2.6, '#f6bf26'); });
   for (const a of w.actors) {
     if (a.dead || (!near && !isBoss(a.kind) && a.bounty === undefined)) continue;
-    const big = isBoss(a.kind) ? 5 : a.bounty !== undefined ? 4 : a.raid ? 2.5 : 1.4;
-    draw(a, isBoss(a.kind) ? 'star' : 'square', big, a.bounty !== undefined ? '#ff8a3a' : a.side === 'village' ? '#fff6e0' : a.side === 'bandit' ? '#d9483b' : isBoss(a.kind) ? '#ff4a3a' : '#2e2c3a');
+    const big = isBoss(a.kind) ? 5 : a.bounty !== undefined ? 4 : a.raid || a.with ? 2.5 : 1.4;
+    draw(a, isBoss(a.kind) ? 'star' : 'square', big, a.bounty !== undefined ? '#ff8a3a' : a.with ? '#4fa8ff' : a.side === 'village' ? '#fff6e0' : a.side === 'bandit' ? '#d9483b' : isBoss(a.kind) ? '#ff4a3a' : '#2e2c3a');
   }
   // What your missions and favours want, and who is waiting on you.
   for (const q of openQuests(w)) { const t = q.kind === 'hunt' ? m.places.forest : q.kind === 'retrieve' ? (q.carrier === me.slot ? byId(w, q.giver) : q.spot) : q.kind === 'defend' ? q.spot : byId(w, q.target); if (t) draw(t, 'dot', 3, '#4fe0ff'); }

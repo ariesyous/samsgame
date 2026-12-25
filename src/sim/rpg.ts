@@ -3,11 +3,13 @@
  * the village works, the bounty board and each villager's own quest.
  */
 import { FOES, xpAt } from './foes';
-import { bearings, type Camp, type GameMap, landAt, makeMap } from './gen';
+import { bearings, type Camp, dryOut, type GameMap, landAt, makeMap } from './gen';
 import { BAG_SIZE, canChange, forgeCost, isUpgrade, itemName, makeItem, makeUnique, maxPlus, power, type Recipe, reforgeCost, rerolled, salvageYield, sellValue, temperCost, TOP_TIER, UNIQUES } from './items';
 import { LANDS } from './lands';
-import { emit, feel, note, playerKey, remember } from './life';
+import { emit, feel, note, playerKey, remember, shift } from './life';
+import { campOpen, deed, earn, notPaying, praise, rankOf } from './paths';
 import { nextRandom, pick, range } from './rng';
+import { sceneNote, sceneSpot } from './scenes';
 import { count, luckOf, maxHp, SKILLS } from './stats';
 import { type Tale, TALES, type Task } from './stories';
 import {
@@ -47,7 +49,7 @@ export const GRACE = 300;
 
 /* ───────────── perks ───────────── */
 
-export interface Perk { name: string; text: string; max: number; /** Only given by a villager, never offered. */ charm?: boolean; /** The level it is first offered at. */ from?: number }
+export interface Perk { name: string; text: string; max: number; /** Only given by a villager, never offered. */ charm?: boolean; /** One of the few that change how you fight. A choice of these comes every eight levels. */ build?: boolean; /** The level it is first offered at. */ from?: number }
 export const PERKS: Record<string, Perk> = {
   edge: { name: 'Keen Edge', text: 'Your blows do 15% more.', max: 4 },
   vigour: { name: 'Hale', text: '25 more health, and 3% on top.', max: 6 },
@@ -72,21 +74,44 @@ export const PERKS: Record<string, Perk> = {
   titan: { name: 'Mountain’s Share', text: '6% more health.', max: 4, from: 32 },
   paragon: { name: 'Legend', text: '2% more damage and health. There is no end to it.', max: 999 },
   song: { name: 'Marching Song', text: 'Move 12% faster.', max: 1, charm: true },
+  beloved: { name: 'Held Dear', text: '10% more health, and those who fight beside you hit half as hard again.', max: 1, charm: true },
+  wildfire: { name: 'Wildfire', text: 'Your critical blows set foes alight for three seconds.', max: 1, build: true },
+  pyre: { name: 'Chain of Lanterns', text: 'Whatever you kill bursts, and hurts what was standing next to it.', max: 1, build: true },
+  embers: { name: 'Hot Footprints', text: 'Every dodge leaves a burst of embers where you were.', max: 1, build: true },
+  ghost: { name: 'Not Quite There', text: 'Perfect dodges come much easier, and each one mends 6% of your health.', max: 1, build: true },
+  answer: { name: 'The Last Laugh', text: 'The blow after a perfect dodge hits twice as hard, and all around you.', max: 1, build: true },
+  encore: { name: 'Encore', text: 'One time in three, a skill is ready again at once.', max: 1, build: true },
+  tempo: { name: 'Keeping Time', text: 'Every stroke that lands brings all your skills back a little sooner.', max: 1, build: true },
+  showpiece: { name: 'Showing Off', text: 'Your weapon’s great stroke is ready twice as often.', max: 1, build: true },
+  pack: { name: 'Never Alone', text: 'Whoever walks with you hits twice as hard. While they stand, you take 15% less harm.', max: 1, build: true },
+  reaper: { name: 'Nothing to Lose', text: 'The more you are hurt, the harder you hit: up to 60% more.', max: 1, build: true },
+  harvest: { name: 'Grave Goods', text: 'Every kill wraps you in a ward worth 8% of your health.', max: 1, build: true },
+  renown: { name: 'A Name That Carries', text: 'Hit 4% harder for every rank of Trust, and every rank of Dread.', max: 1, build: true },
+  feared: { name: 'No Last Words', text: 'Ordinary foes left with less than a fifth of their health fall at once.', max: 1, charm: true },
 };
-export const wardenOf = (w: World) => (1 + 0.4 * w.players.reduce((n, p) => Math.max(n, count(p, 'warden')), 0)) * (1 + 0.25 * Math.max(0, w.chapter - 1));
+export const wardenOf = (w: World) => 1 + 0.4 * w.players.reduce((n, p) => Math.max(n, count(p, 'warden')), 0);
 export const xpNeeded = (level: number) => 50 + level * 40 + 12 * Math.max(0, level - 12) ** 2 + 22 * Math.max(0, level - 40) ** 2;
 
 export function refit(w: World, p: Player) { const max = maxHp(p, w); if (max > p.max) p.hp += max - p.max; p.max = max; p.hp = Math.min(p.hp, max); }
 
-function offer(w: World, p: Player) {
-  if (p.offer.length || !p.pending) return;
-  const pool = Object.keys(PERKS).filter((id) => !PERKS[id].charm && id !== 'paragon' && (PERKS[id].from ?? 0) <= p.level && count(p, id) < PERKS[id].max);
+const BUILDS = Object.keys(PERKS).filter((id) => PERKS[id].build);
+/** How many more ways of fighting you have earned than you have chosen. */
+const owed = (p: Player) => Math.min(BUILDS.length, Math.floor(p.level / 8)) - BUILDS.filter((id) => p.perks.includes(id)).length;
+export function offer(w: World, p: Player) {
+  if (p.offer.length) return;
+  if (owed(p) > 0) {
+    const pool = BUILDS.filter((id) => !p.perks.includes(id));
+    while (p.offer.length < 3 && pool.length) p.offer.push(pool.splice(Math.floor(nextRandom(w) * pool.length), 1)[0]);
+    return;
+  }
+  if (!p.pending) return;
+  const pool = Object.keys(PERKS).filter((id) => !PERKS[id].charm && !PERKS[id].build && id !== 'paragon' && (PERKS[id].from ?? 0) <= p.level && count(p, id) < PERKS[id].max);
   while (p.offer.length < 3 && pool.length) p.offer.push(pool.splice(Math.floor(nextRandom(w) * pool.length), 1)[0]);
   if (p.offer.length < 3) p.offer.push('paragon');
 }
 export function takePerk(w: World, p: Player, id: string) {
   if (!p.offer.includes(id)) return;
-  p.perks.push(id); p.offer = []; p.pending--; refit(w, p); offer(w, p); w.rev++;
+  p.perks.push(id); p.offer = []; if (!PERKS[id].build) p.pending--; refit(w, p); offer(w, p); w.rev++;
 }
 export function gainXp(w: World, p: Player, n: number) {
   p.xp += Math.round(n * (1 + 0.2 * count(p, 'scholar')) * luckOf(p));
@@ -110,7 +135,7 @@ export function give(w: World, p: Player, item: Item, at: Point = p) {
   else {
     p.bag.push(item);
     if (p.bag.length > BAG_SIZE) {
-      const junk = p.bag.filter((x) => !x.keep).sort((a, b) => a.rarity - b.rarity || a.tier - b.tier)[0];
+      const junk = p.bag.filter((x) => !x.keep && !x.of).sort((a, b) => a.rarity - b.rarity || a.tier - b.tier)[0] ?? item;
       salvage(w, p, junk.id);
       emit(w, 'toast', p, { slot: p.slot, text: `Bag full: broke down ${itemName(junk)}` });
     }
@@ -136,13 +161,15 @@ export function salvage(w: World, p: Player, id: number) {
   return true;
 }
 /** What a merchant gives you for a thing. */
-export const priceOf = (w: World, i: Item) => Math.round(sellValue(i) * (w.built.includes('harbour') ? 1.5 : 1));
+export const priceOf = (w: World, i: Item, p?: Player) => Math.round(sellValue(i) * (w.built.includes('harbour') ? 1.5 : 1) * (p && rankOf(p, 'trust') >= 2 ? 1.25 : 1));
+/** What a merchant asks of you: a little less of a friend, and a good deal less of someone they are afraid of. */
+export const askOf = (p: Player, price: number) => Math.round(price * (rankOf(p, 'trust') >= 2 ? 0.9 : 1) * (rankOf(p, 'dread') >= 2 ? 0.67 : 1));
 /** Something no better than what you wear. Named treasures, and what you have marked to keep, never are. */
-export const isSpare = (p: Player, i: Item) => !i.keep && !i.unique && !!p.gear[i.slot] && power(i) <= power(p.gear[i.slot]!);
+export const isSpare = (p: Player, i: Item) => !i.keep && !i.unique && !i.of && !!p.gear[i.slot] && power(i) <= power(p.gear[i.slot]!);
 /** Sell any number of things at once. The last sale is remembered, so it can be taken back. */
 export function sell(w: World, p: Player, ids: number[]) {
   const items = p.bag.filter((i) => ids.includes(i.id)); if (!items.length) return false;
-  const coin = items.reduce((n, i) => n + priceOf(w, i), 0);
+  const coin = items.reduce((n, i) => n + priceOf(w, i, p), 0);
   p.bag = p.bag.filter((i) => !items.includes(i)); p.coin += coin; p.sold = { items, coin }; w.rev++;
   emit(w, 'coin', p, { slot: p.slot, text: `Sold ${items.length > 1 ? `${items.length} things` : itemName(items[0])} for ${coin} coin` });
   return true;
@@ -216,6 +243,7 @@ export function build(w: World, p: Player, id: string) {
   note(w, `${p.name} raised the ${work.name.toLowerCase()}.`, 'good');
   emit(w, 'craft', p, { text: `${work.name} built` });
   for (const q of w.players) { refit(w, q); gainXp(w, q, 30 * work.from); }
+  praise(w, p, 3);
   if (id === 'yard') for (const a of w.actors) if (a.job === 'guard' && a.land === undefined && !a.dead) { a.max += 50; a.hp += 50; }
   return true;
 }
@@ -237,7 +265,7 @@ export function wares(w: World, p: Player): Ware[] {
     const slot = i === 0 ? 'weapon' : pick(s, ['helm', 'armour', 'charm'] as const);
     const item = makeItem(s, -(day(w) * 10 + i + 1), { slot, tier, rarity: (nextRandom(s) < 0.2 + 0.3 * fine ? 2 : 1) });
     const key = `ware:${day(w)}:${i}:${p.name}`;
-    return { key, item, price: sellValue(item) * 5, sold: w.opened[key] !== undefined };
+    return { key, item, price: askOf(p, sellValue(item) * 5), sold: w.opened[key] !== undefined };
   });
 }
 export function buy(w: World, p: Player, index: number) {
@@ -249,8 +277,9 @@ export function buy(w: World, p: Player, index: number) {
 }
 export const DRAUGHT_PRICE = 15;
 export function buyDraught(w: World, p: Player) {
-  if (p.coin < DRAUGHT_PRICE || p.potions >= maxPotions(w)) return false;
-  p.coin -= DRAUGHT_PRICE; p.potions++; w.rev++;
+  const price = askOf(p, DRAUGHT_PRICE);
+  if (p.coin < price || p.potions >= maxPotions(w)) return false;
+  p.coin -= price; p.potions++; w.rev++;
   emit(w, 'coin', p, { slot: p.slot });
   return true;
 }
@@ -258,6 +287,7 @@ export function buyDraught(w: World, p: Player) {
 /* ───────────── the campaign ───────────── */
 
 export type Step =
+  | { k: 'shout'; title: string; hint: string }
   | { k: 'forge'; title: string; hint: string }
   | { k: 'weapon' | 'armour'; tier: number; title: string; hint: string }
   | { k: 'work'; id: string; title: string; hint: string }
@@ -267,6 +297,8 @@ export type Step =
   | { k: 'help'; land: number; n: number; title: string; hint: string }
   | { k: 'slay'; land: number; n: number; title: string; hint: string }
   | { k: 'lamps'; land: number; n: number; title: string; hint: string }
+  | { k: 'hold'; land: number; n: number; title: string; hint: string }
+  | { k: 'walk'; land: number; title: string; hint: string }
   | { k: 'deep'; n: number; title: string; hint: string }
   | { k: 'boss'; boss: BossKind; title: string; hint: string };
 
@@ -274,9 +306,10 @@ export const CHAPTERS: { name: string; intro: string; steps: Step[] }[] = [
   {
     name: 'The Howling Wood', intro: 'Something huge leads the wolves. Arm yourself, fence the village, and go after it.',
     steps: [
+      { k: 'shout', title: 'Somebody is shouting', hint: 'Just past the houses. Follow the gold arrow.' },
       { k: 'forge', title: 'Visit the forge', hint: 'The smith is in the village. Follow the gold arrow.' },
       { k: 'weapon', tier: 1, title: 'Forge a better weapon', hint: 'Strike fallen timber for wood. Wolves leave pelts.' },
-      { k: 'favours', n: 2, title: 'Earn the village’s trust', hint: 'Do two favours. Look for a villager with a ! above them.' },
+      { k: 'favours', n: 2, title: 'Make a name in the village', hint: 'Do favours for those with a ! above them. Or demand tribute: that settles things too, two for one.' },
       { k: 'work', id: 'palisade', title: 'Raise a palisade', hint: 'Gather wood, then use the hearth.' },
       { k: 'boss', boss: 'greyjaw', title: 'Hunt Old Greyjaw', hint: 'Deep in the forest. Dodge when it charges.' },
     ],
@@ -286,7 +319,7 @@ export const CHAPTERS: { name: string; intro: string; steps: Step[] }[] = [
     steps: [
       { k: 'weapon', tier: 2, title: 'Forge an iron weapon', hint: 'Mine iron at the quarry. Watch for archers.' },
       { k: 'work', id: 'tower', title: 'Build a watchtower', hint: 'Wood and stone, then use the hearth.' },
-      { k: 'favours', n: 5, title: 'Rally the village', hint: 'Help your neighbours. Five favours done in all.' },
+      { k: 'favours', n: 5, title: 'Bring the village to heel, or to your side', hint: 'Five favours in all, or make them pay you: tribute counts by halves.' },
       { k: 'armour', tier: 2, title: 'Forge iron mail', hint: 'Iron and pelts, at the forge.' },
       { k: 'boss', boss: 'chief', title: 'Cross the river and end the chief', hint: 'When the ground marks, get clear.' },
     ],
@@ -295,7 +328,7 @@ export const CHAPTERS: { name: string; intro: string; steps: Step[] }[] = [
     name: 'What Sleeps Below', intro: 'The chief was digging in the ruins. The sealed door stands open, and the dead are walking out.',
     steps: [
       { k: 'weapon', tier: 3, title: 'Forge an ember weapon', hint: 'Ember shards lie in the ruins, and in the dead.' },
-      { k: 'favours', n: 8, title: 'Leave no debts', hint: 'Settle what you can before the night. Eight favours in all.' },
+      { k: 'favours', n: 8, title: 'Settle every debt', hint: 'Settle what you can before the night: eight favours in all, or tribute, or jobs from the camp.' },
       { k: 'bell', night: 0, title: 'Hold the long night', hint: 'When you are ready, ring the bell at the hearth.' },
       { k: 'boss', boss: 'king', title: 'Put the Hollow King to rest', hint: 'He waits in the ruins. Watch the ground.' },
     ],
@@ -315,7 +348,7 @@ export const CHAPTERS: { name: string; intro: string; steps: Step[] }[] = [
     steps: [
       { k: 'reach', land: 1, title: 'Find Stiltwater', hint: 'Past the farms. Your waystones will carry you home.' },
       { k: 'help', land: 1, n: 2, title: 'Help the folk of Stiltwater', hint: 'Two favours there.' },
-      { k: 'slay', land: 1, n: 14, title: 'Clear the fen', hint: 'Toads spit: step off the marked ground.' },
+      { k: 'walk', land: 1, title: 'See a traveller safely to Stiltwater', hint: 'They are waiting out on the lair road. Stay close, and mind the toads.' },
       { k: 'armour', tier: 5, title: 'Forge a scale hauberk', hint: 'Scales from the fen.' },
       { k: 'boss', boss: 'miremother', title: 'Face Grandmother Mire', hint: 'She is slow, and very patient.' },
     ],
@@ -335,7 +368,7 @@ export const CHAPTERS: { name: string; intro: string; steps: Step[] }[] = [
     steps: [
       { k: 'reach', land: 3, title: 'Cross the Waste to Kilnhold', hint: 'Past the river and the camp.' },
       { k: 'help', land: 3, n: 3, title: 'Help the folk of Kilnhold', hint: 'Three favours there.' },
-      { k: 'slay', land: 3, n: 16, title: 'Stand down the burnt company', hint: 'Imps throw fire. Knights do not tire.' },
+      { k: 'hold', land: 3, n: 3, title: 'Hold the gate of Kilnhold', hint: 'The burnt company is marching on it. Be there first.' },
       { k: 'armour', tier: 7, title: 'Forge obsidian plate', hint: 'Obsidian from the Waste.' },
       { k: 'boss', boss: 'drake', title: 'Slay Vyrakka, the Ash Drake', hint: 'The last of its kind. It charges and it rains fire.' },
     ],
@@ -366,7 +399,7 @@ export const CHAPTERS: { name: string; intro: string; steps: Step[] }[] = [
     steps: [
       { k: 'reach', land: 6, title: 'Follow the sand to Gullhaven', hint: 'Behind the old pool in Mirefen.' },
       { k: 'help', land: 6, n: 2, title: 'Help the folk of Gullhaven', hint: 'Two favours there.' },
-      { k: 'slay', land: 6, n: 16, title: 'Clear the wrecks', hint: 'Step off the marked sand. Crabs hit with both claws.' },
+      { k: 'walk', land: 6, title: 'See the last shipwright to Gullhaven', hint: 'Out on the lair road, among the wrecks. Crabs hit with both claws.' },
       { k: 'deep', n: 1, title: 'See what is under the ruins', hint: 'The drowned all talk of a door with stairs behind it. You know where that is.' },
       { k: 'armour', tier: 10, title: 'Forge a coral cuirass', hint: 'Coral and scales.' },
       { k: 'boss', boss: 'wreckback', title: 'Sink Old Wreckback', hint: 'When the sand boils in a ring, leave the ring.' },
@@ -387,7 +420,7 @@ export const CHAPTERS: { name: string; intro: string; steps: Step[] }[] = [
     steps: [
       { k: 'reach', land: 8, title: 'Clock in at Cogwell', hint: 'Behind the crater in the Cinder Waste.' },
       { k: 'help', land: 8, n: 3, title: 'Help the folk of Cogwell', hint: 'Three favours there.' },
-      { k: 'slay', land: 8, n: 18, title: 'Send the night shift home', hint: 'Wasps are quick. Sentries are not.' },
+      { k: 'hold', land: 8, n: 3, title: 'Hold the gate of Cogwell', hint: 'The night shift wants in. Wasps are quick. Sentries are not.' },
       { k: 'armour', tier: 12, title: 'Forge a brass harness', hint: 'Brass and obsidian.' },
       { k: 'boss', boss: 'colossus', title: 'Stop the Foreman', hint: 'Steam comes up in a cross. Stand in the corners.' },
     ],
@@ -409,11 +442,11 @@ export const PASSES = 9;
 export const passesOpen = (w: World) => w.chapter >= PASSES;
 export const currentStep = (w: World): Step | null => CHAPTERS[w.chapter - 1]?.steps[w.step] ?? null;
 
-/** How many villager quests have been finished, whoever did them. */
+/** How many villager quests have been finished, whoever did them, and whatever else counts as much. */
 export const favoursDone = (w: World, land?: number) => Object.entries(w.stories).reduce((n, [id, st]) => {
   const a = byId(w, id);
   return n + (land === undefined || a?.land === land ? st.stage >> 1 : 0);
-}, 0);
+}, 0) + (land === undefined ? Object.values(w.deeds).reduce((n, d) => n + d, 0) : w.deeds[land] ?? 0);
 /** Those with something to ask or to be handed, so the arrow can point at them. */
 const waiting = (w: World, p: Player) => w.actors.filter((a) => { const q = questOf(w, a, p); return q && q.state !== 'doing'; });
 
@@ -533,8 +566,18 @@ function favourLead(w: World, p: Player) {
   const a = asking[0] && questOf(w, asking[0], p)!.state === 'ready' ? asking[0] : w.actors.filter(mine).find((o) => questOf(w, o, p)?.state === 'doing') ?? asking[0];
   return a ? { a, q: questOf(w, a, p)! } : null;
 }
+/** For those who would sooner be feared: the nearest person the step has in mind who still has something to give. */
+function shakeLead(w: World, p: Player): Actor | null {
+  const s = currentStep(w);
+  if ((s?.k !== 'favours' && s?.k !== 'help') || p.dread <= p.trust) return null;
+  return closest(w.actors.filter((a) => (s.k === 'help' ? a.land === s.land : a.land === undefined) && !notPaying(w, a)), p);
+}
 /** What the arrow wants of you there, in words. People often stand by a bounty board, so say who. */
 export function stepNote(w: World, p: Player): string | null {
+  const staged = sceneNote(w);
+  if (staged) return staged;
+  const purse = shakeLead(w, p);
+  if (purse) return `Demand tribute from ${purse.name}.`;
   const lead = favourLead(w, p);
   if (!lead) return null;
   const { a, q } = lead;
@@ -546,6 +589,7 @@ export function stepNote(w: World, p: Player): string | null {
 export function stepSpot(w: World, p: Player): Point | null {
   const s = currentStep(w), m = makeMap(w.seed);
   if (!s) return null;
+  if (s.k === 'shout' || s.k === 'walk' || s.k === 'hold') return sceneSpot(w, m);
   if (s.k === 'forge') return m.places.smithy;
   if (s.k === 'reach') return m.stations[s.land].at;
   if (s.k === 'slay') {
@@ -553,6 +597,8 @@ export function stepSpot(w: World, p: Player): Point | null {
     return near ?? campToVisit(w, m.camps.filter((c) => c.land === s.land), p) ?? m.stations[s.land].at;
   }
   if (s.k === 'favours' || s.k === 'help') {
+    const purse = shakeLead(w, p);
+    if (purse) return purse;
     const lead = favourLead(w, p);
     if (!lead) return s.k === 'help' ? m.stations[s.land].at : null;
     return lead.q.state === 'doing' ? taskSpot(w, p, lead.a, lead.q.part.task) : lead.a;
@@ -621,7 +667,8 @@ const inLand = (m: GameMap, a: Point, land: number) => landAt(m, a.x, a.z)?.land
 export function bossSpot(w: World, boss: Kind): Point {
   const m = makeMap(w.seed);
   if (boss === 'greyjaw') return { x: m.places.forest.x * 1.18, z: m.places.forest.z * 1.18 };
-  if (boss === 'chief') return m.places.camp;
+  // His old seat is taken, so what is left of him keeps to the scrub behind it.
+  if (boss === 'chief') return w.seat ? { x: m.places.camp.x * 1.25, z: m.places.camp.z * 1.25 } : m.places.camp;
   if (boss === 'king') return { x: m.places.ruins.x * 0.93, z: m.places.ruins.z * 0.93 };
   return m.stations.find((s) => s.land.boss === boss)!.lair;
 }
@@ -695,11 +742,28 @@ function postBounty(w: World, m: GameMap): Bounty {
   const res = pick(w, LANDS[land].nodes.slice(0, 2)) as Res, need = 8 + Math.floor(nextRandom(w) * 7);
   return { ...base, kind: 'gather', res, need, title: `Supplies: ${need} ${RES_NAMES[res]}`, coin: 30 + tier * need * 2, xp: tier * need * 6, rarity: 1 };
 }
+/** Work of the other sort, from the camp. It is as good as a favour wherever the story asks for one. */
+function postJob(w: World, m: GameMap): Bounty {
+  const level = w.players.reduce((n, p) => Math.max(n, p.level), 3), roll = nextRandom(w), tier = forgeTier(w), crew = w.players.some((p) => rankOf(p, 'dread') >= 4);
+  const base = { id: w.nextId++, have: 0, taken: false, tier, camp: true };
+  // One of each before two of either.
+  const has = (k: Bounty['kind']) => w.bounties.some((b) => b.camp && !b.taken && b.kind === k);
+  if (!has('raid') || (has('shake') && roll < 0.5)) {
+    const roads = m.stations.filter((s) => reachOf(w).includes(s.land.id) && !s.land.far), to = roads.length && roll < 0.6 ? pick(w, roads).at : pick(w, [m.places.farm, m.places.quarry, m.places.forest]);
+    const k = Math.hypot(to.x, to.z) > 100 ? range(w, 0.6, 0.78) : range(w, 1.05, 1.25), spot = { x: to.x * k + range(w, -6, 6), z: to.z * k + range(w, -6, 6) };
+    dryOut(m.river, spot, 2);
+    const need = crew ? 6 : 3;
+    return { ...base, kind: 'raid', spot, name: 'Caravan guard', need, title: crew ? 'Lead a raid on the great caravan' : 'Rob a caravan on the road', coin: Math.round((50 + level * 14) * (crew ? 2.2 : 1)), xp: xpAt(level) * (crew ? 9 : 5), rarity: crew ? 3 : 2 };
+  }
+  const need = 2 + Math.floor(nextRandom(w) * 2);
+  return { ...base, kind: 'shake', need, title: `Collect tribute from ${need} people`, coin: 30 + level * 9, xp: xpAt(level) * 4, rarity: 1 };
+}
 /** Keep the board full. Postings nobody has taken are swapped for new ones each dawn. */
 export function fillBoard(w: World, fresh = false) {
   const m = makeMap(w.seed);
   if (fresh) w.bounties = w.bounties.filter((b) => b.taken);
-  while (w.bounties.filter((b) => !b.taken).length < 4) { w.bounties.push(postBounty(w, m)); w.rev++; }
+  while (w.bounties.filter((b) => !b.taken && !b.camp).length < 4) { w.bounties.push(postBounty(w, m)); w.rev++; }
+  while (campOpen(w) && w.bounties.filter((b) => !b.taken && b.camp).length < 3) { w.bounties.push(postJob(w, m)); w.rev++; }
 }
 export function takeBounty(w: World, id: number) {
   const b = w.bounties.find((x) => x.id === id);
@@ -721,8 +785,10 @@ export function payBounty(w: World, b: Bounty, by: Player) {
     p.coin += Math.round(b.coin * rich * luckOf(p)); gainXp(w, p, Math.round(b.xp * rich));
     loot(w, p, { slot: pick(w, ['weapon', 'helm', 'armour', 'charm'] as const), tier: b.tier, rarity: Math.min(4, Math.max(b.rarity, rarityRoll(w, 0.6))) });
   }
-  note(w, `${by.name} collected a bounty: ${b.title}.`, 'good');
-  emit(w, 'goal', by, { text: `Bounty paid: ${Math.round(b.coin * rich)} coin` });
+  if (b.camp) { const s = currentStep(w); deed(w, 1, s?.k === 'help' ? s.land : undefined); earn(w, by, 'dread', 4); if (b.kind === 'raid') by.wanted += 1; }
+  note(w, b.camp ? `${by.name} did a job for the camp: ${b.title.toLowerCase()}.` : `${by.name} collected a bounty: ${b.title}.`, b.camp ? 'bad' : 'good');
+  emit(w, 'goal', by, { text: `${b.camp ? 'Job done' : 'Bounty paid'}: ${Math.round(b.coin * rich)} coin` });
+  if (b.camp) fillBoard(w);
 }
 /** Hand over a supply bounty at the board. */
 export function deliverBounty(w: World, p: Player, id: number) {
@@ -735,6 +801,7 @@ export function bountyKill(w: World, a: Actor, kind: Kind, by: Player) {
   for (const b of [...w.bounties]) {
     if (!b.taken) continue;
     if (b.kind === 'elite' && a.bounty === b.id) payBounty(w, b, by);
+    else if (b.kind === 'raid' && a.bounty === b.id) { if (++b.have >= b.need) payBounty(w, b, by); else w.rev++; }
     else if (b.kind === 'cull' && b.foe === kind) { if (++b.have >= b.need) payBounty(w, b, by); else w.rev++; }
   }
 }
@@ -753,7 +820,7 @@ export function taskText(t: Task, have: number): string {
 /** Where this villager's quest stands for this player. */
 export function questOf(w: World, a: Actor, p: Player) {
   const tale = taleOf(a), st = w.stories[a.id];
-  if (!tale || a.dead || a.side !== 'village') return null;
+  if (!tale || a.dead || a.side !== 'village' || a.kind !== 'villager') return null;
   const stage = st?.stage ?? 0, part = tale.parts[stage >> 1];
   if (!part) return null;
   if (stage % 2 === 0) return w.chapter >= part.from ? { part, tale, state: 'offer' as const, have: 0 } : null;
@@ -789,10 +856,10 @@ export function handIn(w: World, p: Player, a: Actor) {
   if (q.part.task.k === 'bring') p.mats[q.part.task.res] -= q.part.task.n;
   const index = st.stage >> 1;
   st.stage++; delete st.carrier; delete st.at; w.rev++;
-  feel(a, playerKey(p), 30); remember(a, `${p.name} did what I asked.`);
+  feel(a, playerKey(p), 30); remember(a, `${p.name} did what I asked.`); praise(w, p, 3);
   const worth = 30 * q.part.from * Math.min(8, q.part.from) + 40;
   for (const o of w.players) { gainXp(w, o, Math.round(worth)); o.coin += 10 * q.part.from; }
-  w.village.morale = Math.min(100, w.village.morale + 4);
+  shift(w, 'morale', 4);
   emit(w, 'done', a, { text: `${a.name}: quest complete` });
   const g = q.part.gift;
   // Friends share every reward, so no one has to race for it.

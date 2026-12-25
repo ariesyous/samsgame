@@ -11,7 +11,7 @@ const blessing = (w?: World) => (w ? (w.built.includes('greathearth') ? 1.1 : 1)
 
 export const maxHp = (p: Player, w?: World) =>
   Math.round((100 + 6 * (p.level - 1) + (p.gear.armour ? baseStat(p.gear.armour) : 0) + (p.gear.helm ? baseStat(p.gear.helm) : 0) + affixTotal(p.gear, 'life') + 25 * count(p, 'vigour'))
-    * (1 + 0.03 * count(p, 'vigour') + 0.06 * count(p, 'titan')) * (1 + 0.02 * count(p, 'paragon')) * blessing(w));
+    * (1 + 0.03 * count(p, 'vigour') + 0.06 * count(p, 'titan') + 0.1 * count(p, 'beloved')) * (1 + 0.02 * count(p, 'paragon')) * blessing(w));
 export const damageOf = (p: Player, w?: World) =>
   (p.gear.weapon ? baseStat(p.gear.weapon) : Math.round(WEAPON_DAMAGE[0] * 0.8))
     * (1 + 0.15 * count(p, 'edge') + affixTotal(p.gear, 'might') / 100 + 0.015 * (p.level - 1) + 0.02 * count(p, 'paragon')) * blessing(w);

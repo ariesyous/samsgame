@@ -2,7 +2,7 @@
 import { noDeep } from './deep';
 import { dryOut, makeMap, makeStationFolk } from './gen';
 import { plainItem } from './items';
-import { fillBoard, makeNodes } from './rpg';
+import { favoursDone, fillBoard, makeNodes } from './rpg';
 import { maxHp, SKILLS } from './stats';
 import { type BossKind, noMats, type Player, type World } from './types';
 
@@ -64,6 +64,11 @@ export function parse(text: string): World | null {
     const m = makeMap(w.seed);
     if (v === 2) grow(w);
     if (v !== 4) widen(w);
+    // The story starts a little earlier than it used to.
+    if (!w.deeds) { w.stirred = true; if (w.chapter === 1) w.step++; }
+    // Before anyone was keeping count, there were only good deeds. They are owed for those.
+    w.deeds ??= {}; w.echoes ??= []; w.toll ??= 0;
+    for (const p of [...w.players, ...w.absent]) { p.trust ??= Math.min(80, favoursDone(w) * 2 + w.built.length * 2); p.dread ??= 0; p.claimed ??= []; p.wanted ??= 0; p.edge ??= 0; p.riposteT ??= 0; }
     // Where things lie comes from the map, which may have been tidied since this was saved.
     for (const n of w.nodes) { const at = m.nodes[n.id - 1]; if (at) { n.x = at.x; n.z = at.z; } }
     for (const st of Object.values(w.stories)) if (st.at) dryOut(m.river, st.at, 1);

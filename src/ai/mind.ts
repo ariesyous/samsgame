@@ -3,6 +3,7 @@
  * sim/orders.ts, so the model only ever suggests.
  */
 import { openQuests } from '../sim/life';
+import { rankOf } from '../sim/paths';
 import { applyIdeas, applyPlans, applyTalk, TALK_ACTIONS, type TalkResult } from '../sim/orders';
 import { type Actor, byId, living, type Player, QUEST_KINDS, VERBS, type World } from '../sim/types';
 import { keepLine, keepQuest } from './library';
@@ -25,10 +26,12 @@ const sheet = (w: World, a: Actor) => [
   a.persona!.backstory, `Wants ${a.persona!.want}. Fears ${a.persona!.fear}.`,
   `Character from -100 wicked to 100 saintly: ${a.virtue}.`,
   `Feelings (-100 hates to 100 loves): ${feelings(w, a) || 'none yet'}.`,
+  a.with ? `Has left the village for now to walk and fight beside ${a.with.slice(2)}.` : '',
+  ...w.players.map((p) => { const t = rankOf(p, 'trust'), d = rankOf(p, 'dread'); return [t >= 2 ? `The village thinks the world of ${p.name}.` : '', d >= 1 ? `The village is afraid of ${p.name}, who ${d >= 3 ? 'leads the bandits' : 'takes what they want'}.` : ''].filter(Boolean).join(' '); }),
   a.memory.length ? `Remembers: ${a.memory.slice(-5).join(' ')}` : '',
 ].filter(Boolean).join('\n');
 
-const folk = (w: World) => living(w).filter((a) => a.ai && a.state !== 'held');
+const folk = (w: World) => living(w).filter((a) => a.ai && !a.with && a.state !== 'held');
 
 export async function planDay(w: World, ask: Ask = openRouter) {
   const who = folk(w);
@@ -42,7 +45,7 @@ export async function planDay(w: World, ask: Ask = openRouter) {
 
 export async function direct(w: World, ask: Ask = openRouter) {
   const open = openQuests(w);
-  const bandits = w.actors.filter((a) => !a.dead && a.side === 'bandit' && (a.persona || a.kind === 'chief'));
+  const bandits = w.actors.filter((a) => !a.dead && a.side === 'bandit' && !a.outlaw && (a.persona || a.kind === 'chief'));
   const out = await ask(
     'You are the Director of a fantasy rogue-like. Propose two missions that grow out of what has actually happened: grudges, friendships, losses, shortages. kind "hunt" (wolves, target empty), "retrieve" (giver lost something precious, target empty), "rescue" (target is a villager id other than the giver, about to be dragged off by bandits), "bounty" (target is one of the listed bandit ids). giver is a villager id. title under 6 words. brief is under 30 words, says why it matters to these people, and uses their names.',
     `${village(w)}\nRecent events:\n${news(w)}\n\nVillagers: ${living(w).map((a) => `${a.name} (${a.id}, ${a.job}, ${a.persona?.traits.join(' ')})`).join('; ')}\nBandits you may target: ${bandits.map((a) => `${a.name} (${a.id})`).join(', ') || 'none'}\nAlready open, do not repeat these kinds: ${open.map((q) => q.kind).join(', ') || 'none'}`,

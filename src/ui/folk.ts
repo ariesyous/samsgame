@@ -16,7 +16,7 @@ export const SERVICES = (Object.keys(TRADES) as Job[]).filter((j) => TRADES[j].s
 export const signSvg = (s: Sign) => `<svg class="sign" viewBox="0 0 24 24" fill="${s.color}" aria-hidden="true"><path d="${s.path}"/></svg>`;
 
 /** The trade of someone alive and willing to deal with you. Null for anyone else. */
-export const tradeOf = (a: Actor): Trade | null => (a.job && a.persona && !a.dead && a.side === 'village' && a.state !== 'held' && !a.provoked ? TRADES[a.job] : null);
+export const tradeOf = (a: Actor): Trade | null => (a.job && a.persona && !a.dead && a.kind === 'villager' && (a.side === 'village' || a.outlaw) && a.state !== 'held' && !a.downT && !a.provoked ? TRADES[a.job] : null);
 /** What can be had in a place: the village, or one of the lands. */
 export const servicesAt = (w: World, land: number | undefined) => SERVICES.filter((j) => w.actors.some((a) => a.job === j && a.land === land && tradeOf(a)));
 

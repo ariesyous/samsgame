@@ -11,6 +11,16 @@ export class Cam {
   /** How far behind the hero it sits, as the player left it. */
   distance = Math.max(NEAR, Math.min(FAR, Number(globalThis.localStorage?.getItem('ew.zoom')) || 10.5));
 
+  /** How hard the ground is still shaking. */
+  private jolted = 0;
+  jolt(n: number) { this.jolted = Math.min(1, Math.max(this.jolted, n)); }
+  /** Where the shaking has put the camera just now, off to the side and up. It dies away fast. */
+  tremble(dt: number) {
+    if (this.jolted < 0.01) return null;
+    this.jolted *= Math.exp(-dt * 7.5);
+    const n = this.jolted * 0.34; return { side: (Math.random() - 0.5) * n * 2, up: (Math.random() - 0.5) * n * 2 };
+  }
+
   zoom(d: number) {
     this.distance = Math.max(NEAR, Math.min(FAR, this.distance * Math.exp(d * 0.0012)));
     globalThis.localStorage?.setItem('ew.zoom', this.distance.toFixed(2));

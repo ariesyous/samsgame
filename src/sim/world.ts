@@ -1,13 +1,17 @@
 /** The moment-to-moment game: walking, fighting, and what everyone is doing right now. */
+import { bondOver, bring, coinWith, goDown, goHome, companionOf, knock, liftedBy, mendWith, pull, rescuer, TOUGH, updateWalker, walkers, LIFT } from './company';
 import { deepest, DEEP_FROM, doorSpot, grow, noDeep, updateDeep } from './deep';
-import { FOES, tierAt } from './foes';
+import { FOES, steep, tierAt } from './foes';
 import { across, along, confine, dryOut, freshName, type GameMap, hashSeed, isWater, POOL_RIM, makeMap, makeStationFolk, makeVillager, WARD } from './gen';
 import { LAND_HARM, LAND_HARM_BEASTS, marks, type Pattern, weather } from './hazards';
-import { completeQuest, emit, feel, kill, newDay, nightfall, note, openQuests, playerKey, remember, resettle, spawn } from './life';
+import { completeQuest, emit, feel, kill, newDay, nightfall, note, openQuests, playerKey, remember, resettle, spawn, raidArrives, sturdy } from './life';
+import { art, ART_FULL, fill, slipped, slipping } from './arts';
 import { plainItem } from './items';
+import { alarm, atPeace, campOpen, earn, giveIn, openCamp, rankOf, spoils, tendPaths } from './paths';
 import { LANDS, RING } from './lands';
+import { minding, playPart, stage } from './scenes';
 import { nextRandom, pick, range } from './rng';
-import { bossSpot, bountyKill, chestShut, countKill, countSlain, currentStep, drink, fillBoard, forgeTier, gainXp, GRACE, lightLamp, loot, makeNodes, nextStep, nodeOpen, openChest, PASSES, passesOpen, progress, rarityRoll, refit, regrow, RES_NAMES, strikeNode, taleOf, towerSpot, treasure, uniqueFor, wardenOf, CAMP_CLEAR, CAMP_REST, campReady, hunted } from './rpg';
+import { bossSpot, bountyKill, chestShut, countKill, countSlain, currentStep, drink, fillBoard, forgeTier, gainXp, GRACE, lightLamp, loot, makeNodes, nextStep, nodeOpen, offer, openChest, PASSES, passesOpen, progress, rarityRoll, refit, regrow, RES_NAMES, strikeNode, taleOf, towerSpot, treasure, uniqueFor, wardenOf, CAMP_CLEAR, CAMP_REST, campReady, hunted } from './rpg';
 import { count, critOf, damageOf, leechOf, luckOf, SKILLS, skillHaste, speedOf, swingTime, wardOf, WARD_TIME, weaponOf } from './stats';
 import { TALES } from './stories';
 import {
@@ -22,7 +26,7 @@ export function createWorld(seed: string): World {
     v: 4, seed, rng: hashSeed(seed + ':history'), time: 0.04, nextId: 1, actors: [], players: [], absent: [],
     village: { food: 60, safety: 55, morale: 60 }, quests: [], chronicle: [], plans: {}, ideas: [], burnt: [],
     chapter: 1, step: 0, tally: 0, nodes: [], zones: [], built: [], stories: {}, wave: 0, waveT: 0,
-    ways: ['hearth'], bounties: [], lit: [], deep: noDeep(), skyT: 12, opened: {}, slain: {}, camps: {},
+    ways: ['hearth'], bounties: [], lit: [], deep: noDeep(), skyT: 12, opened: {}, slain: {}, camps: {}, deeds: {}, echoes: [], toll: 0,
     rev: 1, spawnT: 0.2, towerT: 0, raidDay: -1, duskDay: -1, events: [],
   };
   const jobs: Job[] = ['farmer', 'farmer', 'farmer', 'farmer', 'woodcutter', 'woodcutter', 'guard', 'guard', 'guard', 'trader', 'healer', 'smith'];
@@ -64,12 +68,12 @@ export function addPlayer(w: World, slot: number, name: string): Player {
     slot, name, x: (slot - 1.5) * 1.6, z: 3.5, facing: 0, hp: 100, max: 100, atkT: 0, atkCd: 0, chain: 0, chainT: 0, struck: false,
     dodgeT: 0, dodgeCd: 0, dx: 0, dz: 1, hurtT: 0, invuln: 1, weakT: 0, potionT: 0, shield: 0, shieldT: 0, riding: false, graceAt: 0, downT: 0, reviveT: 0,
     coin: 10, potions: 2, mats: noMats(), gear: { weapon: plainItem(w.nextId++, 'weapon', 0), helm: null, armour: null, charm: null }, bag: [],
-    xp: 0, level: 1, perks: [], offer: [], pending: 0, cds: SKILLS.map(() => 0), leapT: 0, focus: '', pack: null, prev: 0, moving: false,
+    xp: 0, level: 1, perks: [], offer: [], pending: 0, cds: SKILLS.map(() => 0), leapT: 0, focus: '', edge: 0, riposteT: 0, trust: 0, dread: 0, claimed: [], wanted: 0, pack: null, prev: 0, moving: false,
   };
   const before = w.absent.find((q) => q.name === name);
   if (before) {
-    const { coin, gear, bag, potions, mats, xp, level, perks, offer, pending, pack } = before;
-    Object.assign(p, { coin, gear, bag, potions, mats, xp, level, perks, offer, pending, pack });
+    const { coin, gear, bag, potions, mats, xp, level, perks, offer, pending, pack, trust, dread, claimed, wanted } = before;
+    Object.assign(p, { coin, gear, bag, potions, mats, xp, level, perks, offer, pending, pack, trust, dread, claimed, wanted });
     w.absent.splice(w.absent.indexOf(before), 1);
   }
   w.players.push(p); refit(w, p); p.hp = p.max; w.rev++;
@@ -85,6 +89,7 @@ export function removePlayer(w: World, slot: number) {
   const p = w.players.find((q) => q.slot === slot);
   if (!p) return;
   dropCarried(w, p);
+  for (const a of walkers(w)) if (a.with === playerKey(p)) goHome(w, a);
   w.absent = [...w.absent.filter((q) => q.name !== p.name), p].slice(-12);
   w.players = w.players.filter((q) => q !== p); w.rev++;
 }
@@ -146,7 +151,7 @@ export function route(m: GameMap, from: Point, to: Point): Point {
   return best;
 }
 
-function walk(m: GameMap, a: Actor, goal: Point, speed: number) {
+export function walk(m: GameMap, a: Actor, goal: Point, speed: number) {
   const g = route(m, a, goal), dx = g.x - a.x, dz = g.z - a.z, d = Math.hypot(dx, dz);
   if (d < 0.2) { a.state = 'idle'; return; }
   const k = Math.min(d, speed * TICK) / d;
@@ -156,16 +161,27 @@ function walk(m: GameMap, a: Actor, goal: Point, speed: number) {
 
 /* ───────────── fighting ───────────── */
 
-/** Whether a player's blade should touch this one. Friends are safe unless someone picked a fight. */
 /** How much harder this one hits than others of its kind. */
 const mightOf = (a: Actor) => (a.might ?? 1) * (a.elite ? 1.4 : 1);
-export const hostileToPlayer = (a: Actor) => !a.dead && a.state !== 'held' && a.land === undefined && (a.side !== 'village' || !!a.provoked);
-const fights = (a: Actor) => a.side !== 'village' || a.job === 'guard';
-const enemies = (a: Actor, b: Actor) => !b.dead && b.state !== 'held' && a.side !== b.side && a.land === undefined && b.land === undefined && !a.deep && !b.deep && (a.side === 'village' || b.side === 'village');
+/** Whether this player's blade should touch this one. Friends are safe unless someone picked a fight, and so are bandits who know better, until you mark one. */
+export const hostileToPlayer = (a: Actor, p: Player) =>
+  !a.dead && a.state !== 'held' && a.land === undefined && !a.with && (a.side === 'village' ? !!a.provoked : p.focus === a.id || !atPeace(a, p));
+const fights = (a: Actor) => a.side !== 'village' || a.job === 'guard' || a.kind === 'hunter' || !!a.stand;
+function enemies(w: World, a: Actor, b: Actor) {
+  if (b.dead || b.state === 'held' || b.downT || a.land !== undefined || b.land !== undefined || a.part === 'pins' || b.part === 'pins' || a.part === 'caller' || b.part === 'caller') return false;
+  // Whoever walks with you shares your quarrels, and only yours.
+  const walker = a.with ? a : b.with ? b : null;
+  if (walker) { const p = w.players.find((o) => playerKey(o) === walker.with), other = walker === a ? b : a; return !!p && hostileToPlayer(other, p); }
+  return a.side !== b.side && !a.deep && !b.deep && (a.side === 'village' || b.side === 'village');
+}
 
 /** `spares` is for harm that never takes the last of your health. */
 function hurtPlayer(w: World, p: Player, damage: number, spares = false) {
-  if (p.invuln > 0 || p.downT > 0 || p.leapT > 0) return;
+  if (p.downT > 0 || p.leapT > 0) return;
+  if (slipping(p)) { slipped(w, p); return; }
+  if (p.invuln > 0) return;
+  const mate = count(p, 'pack') ? companionOf(w, p) : undefined;
+  if (mate && !mate.downT) damage *= 0.85;
   let hurt = Math.round(damage * (1 - 0.08 * count(p, 'stone')));
   p.hurtT = 0.35; p.invuln = 0.45; p.riding = false;
   if (p.shield > 0) {
@@ -180,17 +196,29 @@ function hurtPlayer(w: World, p: Player, damage: number, spares = false) {
     p.hp = Math.round(p.max * 0.35); p.graceAt = w.time + GRACE / DAY; p.invuln = 2;
     emit(w, 'ward', p, { slot: p.slot, n: 4 }); emit(w, 'toast', p, { slot: p.slot, text: 'The stars caught you.' });
   }
-  if (p.hp <= 0) { p.hp = 0; p.downT = w.players.length > 1 ? 10 : 1.6; p.reviveT = 0; emit(w, 'down', p, { slot: p.slot, text: `${p.name} is down!` }); }
+  if (p.hp <= 0) { p.hp = 0; p.downT = w.players.length > 1 || rescuer(w, p) ? 10 : 1.6; p.reviveT = 0; emit(w, 'down', p, { slot: p.slot, text: `${p.name} is down!` }); }
 }
 
 export function hurtActor(w: World, a: Actor, damage: number, by: string, crit = false) {
-  if (a.dead || a.land !== undefined) return;
+  if (a.dead || a.land !== undefined || a.downT) return;
+  // Raiders are after the harvest. They knock people down on the way to it, and most of them get up again.
+  const raided = a.kind === 'villager' && a.side === 'village' && !a.with && !!byId(w, by)?.raid;
+  if (raided) damage = Math.min(damage, a.max * (a.job === 'guard' ? 0.16 : 0.34));
+  if (a.with) damage *= a.part ? TOUGH * 0.6 : TOUGH; else if ((a.crackT ?? 0) > 0) damage = Math.round(damage * 1.2);
   a.hp -= damage; a.hurtT = 0.25; a.angry = 8;
-  const player = w.players.find((p) => playerKey(p) === by);
-  emit(w, 'hit', a, { id: a.id, n: Math.round(damage), crit, slot: player?.slot });
+  // What those who walk with you bring down is yours.
+  const helper = by[0] === 'p' ? undefined : byId(w, by)?.with, player = w.players.find((p) => playerKey(p) === (helper ?? by));
+  emit(w, 'hit', a, { id: a.id, n: Math.round(damage), crit, slot: helper ? undefined : player?.slot });
+  if (player && a.side !== 'wild' && a.kind !== 'hunter') {
+    // Lay a hand on one of the village and the guards come. Strike a bandit who was letting you by, and the whole crew has changed its mind.
+    if (a.side === 'village') { if (!a.stand) alarm(w, a); } else if (rankOf(player, 'dread') >= 2) for (const o of w.actors) if (o.side === 'bandit' && !o.with && !o.dead && dist(o, a) < 14) { o.provoked = true; o.angry = 8; }
+  }
+  if (a.stand && a.hp < a.max * 0.3) { giveIn(w, a, player); return; }
   // Its packmates come running.
   if (a.pack !== undefined) for (const o of w.actors) if (o.pack === a.pack && !o.dead && dist(o, a) < 14) o.angry = 8;
   if (a.hp > 0) return;
+  if (a.with) { goDown(w, a, by); return; }
+  if (raided) { if (w.toll >= (w.wave ? 3 : 1)) { a.hp = 1; return; } w.toll++; }
   const kind = a.kind, raider = !!a.raid;
   kill(w, a, by);
   if (player) reward(w, player, a, kind);
@@ -208,7 +236,7 @@ export function hurtActor(w: World, a: Actor, damage: number, by: string, crit =
 const grownWorth = (a: Actor, kind: Kind) => { const k = (a.lvl ?? FOES[kind].level) / FOES[kind].level; return { xp: k * k, coin: Math.max(1, k ** 1.1) }; };
 /** What the fallen leave behind. Materials and coin go straight into your bag: nothing to stoop for. */
 function reward(w: World, p: Player, a: Actor, kind: Kind) {
-  if (kind === 'villager') return;
+  if (kind === 'villager') { spoils(w, p, a); w.rev++; return; }
   const base = FOES[kind], worth = grownWorth(a, kind);
   const foe = a.lvl ? { ...base, xp: Math.round(base.xp * worth.xp * (a.deep ? 0.6 : 1)), coin: Math.round(base.coin * worth.coin), tier: a.deep ? Math.min(tierAt(a.lvl), forgeTier(w)) : Math.min(Math.max(tierAt(a.lvl), base.tier), Math.max(base.tier, forgeTier(w))) } : base;
   const grant = (o: Player, n: number) => { if (!foe.drop) return; o.mats[foe.drop] += n; emit(w, 'gather', a, { slot: o.slot, n, text: `+${n} ${RES_NAMES[foe.drop]}` }); };
@@ -217,7 +245,7 @@ function reward(w: World, p: Player, a: Actor, kind: Kind) {
   if (isBoss(kind)) {
     const echo = a.name.startsWith('Echo') || !!a.deep;
     for (const o of w.players) {
-      o.coin += Math.round(foe.coin * luckOf(o)); grant(o, 8); gainXp(w, o, Math.round(foe.xp * (echo ? 0.6 : 1)));
+      o.coin += Math.round(foe.coin * luckOf(o) * coinWith(w, o)); grant(o, 8); bondOver(w, o, 'boss'); if (kind === 'chief' && !a.deep && rankOf(o, 'dread') >= 2 && !w.seat) { openCamp(w, o, true); earn(w, o, 'dread', 6); } gainXp(w, o, Math.round(foe.xp * (echo ? 0.6 : 1)));
       // The first time gives its treasure. After that it is luck.
       const key = uniqueFor(kind), has = [...o.bag, ...Object.values(o.gear)].some((i) => i?.unique === kind);
       // A shadow only carries what the real one has already lost.
@@ -226,7 +254,9 @@ function reward(w: World, p: Player, a: Actor, kind: Kind) {
     }
   } else {
     const elite = !!a.elite;
-    p.coin += Math.round(foe.coin * (elite ? 4 : 1) * luckOf(p));
+    p.coin += Math.round(foe.coin * (elite ? 4 : 1) * luckOf(p) * coinWith(w, p));
+    if (elite) bondOver(w, p, 'elite');
+    if (kind === 'hunter') { if (a.purse) { p.coin += a.purse; emit(w, 'toast', p, { slot: p.slot, text: a.hunts ? `The price on your head was ${a.purse} coin. It is yours now.` : `${a.name} had ${a.purse} coin put by for this.` }); } if (a.hunts || a.bounty !== undefined) earn(w, p, 'dread', a.purse ? 5 : 1); }
     if (kind === 'wolf' || kind === 'boar' || kind === 'frostwolf') grant(p, 1);
     else if (kind === 'dire') grant(p, 2);
     else if (kind === 'bandit' || kind === 'archer') { if (w.chapter >= 2 && nextRandom(w) < 0.45) { p.mats.iron += 1; emit(w, 'gather', a, { slot: p.slot, n: 1, text: '+1 iron' }); } }
@@ -236,6 +266,8 @@ function reward(w: World, p: Player, a: Actor, kind: Kind) {
     for (const o of w.players) if (o === p || dist(o, a) < 45) gainXp(w, o, foe.xp * (elite ? 4 : 1));
     const leech = count(p, 'leech');
     if (leech && p.downT <= 0) p.hp = Math.min(p.max, p.hp + p.max * 0.02 * leech);
+    if (count(p, 'harvest')) { p.shield = Math.min(p.max * 0.4, Math.max(0, p.shield) + p.max * 0.08); p.shieldT = WARD_TIME; }
+    if (count(p, 'pyre')) w.zones.push({ x: a.x, z: a.z, r: 3.2, t: 0, dur: 0.25, damage: 0.45, kind: 'bolt', fx: a.x, fz: a.z, side: 'village', by: playerKey(p) });
     // Now and then they were carrying something.
     if (elite || nextRandom(w) < 0.06 * luckOf(p)) loot(w, p, { slot: pick(w, ['weapon', 'weapon', 'helm', 'armour', 'charm'] as const), tier: foe.tier, rarity: elite ? Math.max(2, rarityRoll(w, 0.6)) : rarityRoll(w) }, a);
   }
@@ -246,16 +278,16 @@ function reward(w: World, p: Player, a: Actor, kind: Kind) {
 }
 
 /** The nearest thing a player would want to hit. */
-function foeNear(w: World, p: Point, r: number) {
+function foeNear(w: World, p: Player, r: number) {
   let best: Actor | undefined, bd = r;
-  for (const a of w.actors) { if (!hostileToPlayer(a)) continue; const d = dist(a, p) - (isBoss(a.kind) ? 0.9 : 0); if (d < bd) { bd = d; best = a; } }
+  for (const a of w.actors) { if (!hostileToPlayer(a, p)) continue; const d = dist(a, p) - (isBoss(a.kind) ? 0.9 : 0); if (d < bd) { bd = d; best = a; } }
   return best;
 }
 /** Who a swing or a skill is for: the one you picked out if it is near enough, else the nearest. */
 export function targetOf(w: World, p: Player, r: number): Actor | undefined {
   if (p.focus) {
     const a = byId(w, p.focus);
-    if (a && hostileToPlayer(a) && dist(a, p) < r + (isBoss(a.kind) ? 0.9 : 0)) return a;
+    if (a && hostileToPlayer(a, p) && dist(a, p) < r + (isBoss(a.kind) ? 0.9 : 0)) return a;
   }
   return foeNear(w, p, r);
 }
@@ -263,43 +295,56 @@ export function targetOf(w: World, p: Player, r: number): Actor | undefined {
 /** Who to mark on screen: the one you picked, even before it is in reach, unless another is on top of you. */
 export function markOf(w: World, p: Player): Actor | undefined {
   const near = targetOf(w, p, 11), picked = p.focus ? byId(w, p.focus) : undefined;
-  if (!picked || !hostileToPlayer(picked) || dist(picked, p) > 30) return near;
+  if (!picked || !hostileToPlayer(picked, p) || dist(picked, p) > 30) return near;
   return near && near !== picked && dist(near, p) < 3.5 && dist(picked, p) > 11 ? near : picked;
 }
 
 /** One blow from a hero, with the chance of a telling one. */
-function blow(w: World, p: Player, a: Actor, scale: number) {
-  const crit = nextRandom(w) < critOf(p);
-  const fit = (1 + (isBoss(a.kind) || a.elite ? 0.1 * count(p, 'hunter') : 0)) * (1 + (a.hp < a.max * 0.3 ? 0.25 * count(p, 'finisher') : 0));
-  const damage = Math.max(1, Math.round(damageOf(p, w) * scale * fit * (crit ? 1.8 : 1) * (p.weakT > 0 ? 0.6 : 1) * range(w, 0.92, 1.08)));
+export function blow(w: World, p: Player, a: Actor, scale: number, sure = false) {
+  const crit = nextRandom(w) < critOf(p) || sure;
+  const fit = (1 + (isBoss(a.kind) || a.elite ? 0.1 * count(p, 'hunter') : 0)) * (1 + (a.hp < a.max * 0.3 ? 0.25 * count(p, 'finisher') : 0))
+    * (count(p, 'reaper') ? 1 + 0.6 * (1 - p.hp / p.max) : 1) * (count(p, 'renown') ? 1 + 0.04 * (rankOf(p, 'trust') + rankOf(p, 'dread')) : 1);
+  let damage = Math.max(1, Math.round(damageOf(p, w) * scale * fit * (crit ? 1.8 : 1) * (p.weakT > 0 ? 0.6 : 1) * range(w, 0.92, 1.08)));
+  if (count(p, 'feared') && !isBoss(a.kind) && !a.elite && a.hp - damage < a.max * 0.2) damage = Math.max(damage, Math.ceil(a.hp));
   const dealt = Math.min(damage, Math.max(0, a.hp)), leech = leechOf(p);
   if (leech && p.downT <= 0) p.hp = Math.min(p.max, p.hp + dealt * leech);
+  if (crit && count(p, 'wildfire')) { a.fireT = 3; a.fireD = Math.max(a.fireD ?? 0, damage * 0.15); a.fireBy = playerKey(p); }
   hurtActor(w, a, damage, playerKey(p), crit);
 }
 
 /** One stroke of the weapon, on whatever is in front of it. */
 function strike(w: World, m: GameMap, p: Player) {
-  const hand = weaponOf(p), third = p.chain === 2, cleave = count(p, 'cleave'), spin = third && count(p, 'spin') > 0, reach = hand.reach + 0.45 * cleave;
+  const third = p.chain === 2;
+  if (third && p.edge >= ART_FULL && foeNear(w, p, 10)) { art(w, m, p); return; }
+  // The blow after a perfect dodge always tells.
+  const answer = p.riposteT > 0, bold = answer && count(p, 'answer') > 0;
+  const hand = weaponOf(p), cleave = count(p, 'cleave'), spin = bold || (third && count(p, 'spin') > 0), reach = hand.reach + 0.45 * cleave;
   const within = (t: Point, extra = 0) => {
     const dx = t.x - p.x, dz = t.z - p.z, d = Math.hypot(dx, dz), turn = Math.atan2(dx, dz) - p.facing;
     return d <= reach + extra && (spin || d <= 0.9 + extra || Math.cos(turn) >= hand.arc - 0.2 * cleave);
   };
+  let struck = 0;
   for (const a of w.actors) {
-    if (!hostileToPlayer(a) || !within(a, isBoss(a.kind) ? 0.9 : 0)) continue;
+    if (!hostileToPlayer(a, p) || !within(a, isBoss(a.kind) ? 0.9 : 0)) continue;
+    struck++;
     // Bosses and the very heavy are too solid to shove or stagger.
     if (!isBoss(a.kind) && !(FOES[a.kind].slams && p.gear.weapon?.type !== 'hammer')) {
       const dx = a.x - p.x, dz = a.z - p.z, d = Math.hypot(dx, dz) || 1;
       if (third) move(m, a, (dx / d) * hand.shove, (dz / d) * hand.shove);
       if (a.state !== 'charge') { a.state = 'recover'; a.t = p.gear.weapon?.type === 'hammer' ? 0.6 : 0.3; a.act = undefined; }
     }
-    blow(w, p, a, third ? 1.7 : 1);
+    blow(w, p, a, (third ? 1.7 : 1) * (bold ? 2 : 1), answer);
+  }
+  if (struck) {
+    p.riposteT = 0; fill(p, 4 * weaponOf(p).time + 2 * Math.min(3, struck));
+    if (count(p, 'tempo')) p.cds = p.cds.map((t) => Math.max(0, t - 0.3));
   }
   const node = w.nodes.find((n) => nodeOpen(w, n) && within(n));
   if (node) strikeNode(w, p, node);
   const burn = third ? count(p, 'burn') : 0;
   if (burn) {
     emit(w, 'slam', p, { slot: p.slot, n: 3.6 });
-    for (const a of w.actors) if (hostileToPlayer(a) && dist(a, p) < 3.6) blow(w, p, a, 0.3 * burn);
+    for (const a of w.actors) if (hostileToPlayer(a, p) && dist(a, p) < 3.6) blow(w, p, a, 0.3 * burn);
   }
 }
 
@@ -324,7 +369,7 @@ function useSkill(w: World, p: Player, i: number) {
     p.dx = Math.sin(p.facing) * (far / 0.3); p.dz = Math.cos(p.facing) * (far / 0.3);
   } else if (skill.id === 'whirl') {
     emit(w, 'slam', p, { slot: p.slot, n: 4.6 });
-    for (const a of w.actors) if (hostileToPlayer(a) && dist(a, p) < 4.6 + (isBoss(a.kind) ? 0.9 : 0)) { blow(w, p, a, 1.3 * channelOf(p)); blow(w, p, a, 1.3 * channelOf(p)); }
+    for (const a of w.actors) if (hostileToPlayer(a, p) && dist(a, p) < 4.6 + (isBoss(a.kind) ? 0.9 : 0)) { blow(w, p, a, 1.3 * channelOf(p)); blow(w, p, a, 1.3 * channelOf(p)); }
     p.hp = Math.min(p.max, p.hp + p.max * 0.15);
   } else if (skill.id === 'ward') {
     for (const o of w.players) if (o.downT <= 0 && dist(o, p) < 8) { o.shield = Math.max(o.shield, Math.round(o.max * wardOf(p))); o.shieldT = WARD_TIME; }
@@ -335,13 +380,13 @@ function useSkill(w: World, p: Player, i: number) {
     p.facing = Math.atan2(t.x - p.x, t.z - p.z);
     w.zones.push({ x: t.x, z: t.z, r: 5.5, t: 0, dur: 0.8, damage: 1, kind: 'dawn', fx: p.x, fz: p.z, side: 'village', by: playerKey(p) });
   }
-  p.cds[i] = skill.cd * skillHaste(p) * (w.built.includes('rods') ? 0.9 : 1);
+  p.cds[i] = count(p, 'encore') && nextRandom(w) < 1 / 3 ? 0.4 : skill.cd * skillHaste(p) * (w.built.includes('rods') ? 0.9 : 1);
   emit(w, 'skill', p, { slot: p.slot, id: skill.id });
 }
 /** The leap comes down. */
 function land(w: World, p: Player) {
   emit(w, 'slam', p, { slot: p.slot, n: 3.8 });
-  for (const a of w.actors) if (hostileToPlayer(a) && dist(a, p) < 3.8 + (isBoss(a.kind) ? 0.9 : 0)) {
+  for (const a of w.actors) if (hostileToPlayer(a, p) && dist(a, p) < 3.8 + (isBoss(a.kind) ? 0.9 : 0)) {
     if (!isBoss(a.kind)) { a.state = 'recover'; a.t = 0.8; a.act = undefined; }
     blow(w, p, a, 1.9 * channelOf(p));
   }
@@ -356,6 +401,8 @@ export function useTarget(w: World, p: Player): Use | null {
   const m = makeMap(w.seed);
   const friend = w.players.find((o) => o !== p && o.downT > 0 && dist(o, p) < 2.6);
   if (friend) return { kind: 'revive', label: `Hold to revive ${friend.name}`, id: String(friend.slot) };
+  const fallen = w.actors.find((a) => a.downT && !a.dead && dist(a, p) < LIFT);
+  if (fallen) return { kind: 'revive', label: `Hold to help ${fallen.name} up`, id: fallen.id };
   for (const q of openQuests(w)) {
     if (q.kind === 'rescue') { const t = byId(w, q.target); if (t && !t.dead && t.state === 'held' && dist(t, p) < 3) return { kind: 'free', label: `Free ${t.name}`, id: String(q.id) }; }
     if (q.kind === 'retrieve') {
@@ -375,8 +422,8 @@ export function useTarget(w: World, p: Player): Use | null {
   if (lamp >= 0) return { kind: 'lamp', label: 'Light the old lamp', id: String(lamp) };
   let best: Actor | undefined, bd = 3.2;
   for (const a of w.actors) {
-    if (a.dead || a.state === 'held' || a.kind !== 'villager') continue;
-    if (a.side !== 'village' && (a.rel[playerKey(p)] ?? 0) < 25) continue;
+    if (a.dead || a.downT || (a.with && a.part !== 'ward') || a.state === 'held' || a.kind !== 'villager') continue;
+    if (a.side !== 'village' && !atPeace(a, p) && (a.rel[playerKey(p)] ?? 0) < 25) continue;
     const d = dist(a, p); if (d < bd) { bd = d; best = a; }
   }
   // Stand by the anvil or the fire and that is what you get, unless someone is right in front of you.
@@ -385,10 +432,15 @@ export function useTarget(w: World, p: Player): Use | null {
     if (Math.hypot(p.x, p.z) < 2.8) return { kind: 'hearth', label: 'Village works and bounties', id: '' };
     const post = m.stations.find((s) => dist(s.at, p) < 2.8);
     if (w.chapter >= DEEP_FROM && !w.deep.now && dist(doorSpot(w), p) < 3.4) return { kind: 'door', label: 'Go below', id: String(deepest(w)) };
+    if (campOpen(w) && dist(m.places.camp, p) < 3 && rankOf(p, 'dread') >= 2) return { kind: 'board', label: 'Jobs at the camp', id: 'camp' };
     if (post) return { kind: 'board', label: `Bounty board of ${post.land.station}`, id: post.land.key };
   }
-  if (!best) return null;
-  if (best.side !== 'village') return { kind: 'home', label: `Ask ${best.name} to come home`, id: best.id };
+  if (!best) {
+    // Whoever walks with you is always at your elbow, so everything else comes first.
+    const mate = companionOf(w, p);
+    return mate && !mate.downT && dist(mate, p) < 3.2 ? { kind: 'talk', label: `Talk to ${mate.name}`, id: mate.id } : null;
+  }
+  if (best.side !== 'village' && !best.outlaw && (best.rel[playerKey(p)] ?? 0) >= 25) return { kind: 'home', label: `Ask ${best.name} to come home`, id: best.id };
   return best.provoked ? null : { kind: 'talk', label: `Talk to ${best.name} the ${best.job}`, id: best.id };
 }
 
@@ -407,7 +459,7 @@ function use(w: World, p: Player, u: Use) {
     p.pack = null; emit(w, 'coin', p, { slot: p.slot }); w.rev++;
   } else if (u.kind === 'home') {
     const a = byId(w, u.id); if (!a) return;
-    a.side = 'village'; a.raid = false; a.x = a.tx = p.x; a.z = a.tz = p.z; a.home = { x: p.x * 0.1, z: -5 }; a.post = { x: 3, z: -4 }; a.virtue = Math.min(100, a.virtue + 20);
+    a.side = 'village'; a.raid = false; earn(w, p, 'trust', 4); a.x = a.tx = p.x; a.z = a.tz = p.z; a.home = { x: p.x * 0.1, z: -5 }; a.post = { x: 3, z: -4 }; a.virtue = Math.min(100, a.virtue + 20);
     feel(a, playerKey(p), 20); remember(a, `${p.name} talked me into coming home.`);
     note(w, `${p.name} brought ${a.name} home from the bandits.`, 'good');
   }
@@ -419,14 +471,14 @@ export function waystones(m: GameMap) {
   return [{ key: 'hearth', name: 'Emberwick', x: 0, z: 3.5 }, ...m.stations.map((s) => ({ key: s.land.key, name: s.land.station, x: s.at.x, z: s.at.z }))];
 }
 /** Whether a waystone will take you: not while something is after you. */
-export const canTravel = (w: World, p: Player) => p.downT <= 0 && !w.actors.some((a) => hostileToPlayer(a) && !a.provoked && dist(a, p) < 14);
+export const canTravel = (w: World, p: Player) => p.downT <= 0 && !minding(w, p) && !w.actors.some((a) => hostileToPlayer(a, p) && (!a.provoked || a.kind === 'hunter') && dist(a, p) < 14);
 export function travel(w: World, p: Player, key: string) {
   const m = makeMap(w.seed), to = waystones(m).find((s) => s.key === key);
   if (!to || !w.ways.includes(key) || !canTravel(w, p)) return false;
   // Just beside the stone, toward home.
   const l = Math.hypot(to.x, to.z) || 1, back = key === 'hearth' ? 0 : 3;
   p.x = to.x - (to.x / l) * back + (p.slot - 1.5) * 0.8; p.z = to.z - (to.z / l) * back;
-  p.invuln = 2; p.focus = '';
+  p.invuln = 2; p.focus = ''; bring(w, p);
   emit(w, 'travel', p, { slot: p.slot, text: to.name });
   w.spawnT = 0; w.rev++;
   return true;
@@ -469,7 +521,7 @@ function penalty(w: World, p: Player) {
   p.coin = 0; p.mats = noMats(); dropCarried(w, p);
   // You wake at the nearest stone you have woken.
   const at = waystones(makeMap(w.seed)).filter((s) => w.ways.includes(s.key)).sort((a, b) => dist(a, p) - dist(b, p))[0];
-  p.x = at.x + (p.slot - 1.5) * 1.6; p.z = at.z; p.hp = p.max; p.weakT = 45; p.invuln = 3; p.downT = 0; p.focus = '';
+  p.x = at.x + (p.slot - 1.5) * 1.6; p.z = at.z; p.hp = p.max; p.weakT = 45; p.invuln = 3; p.downT = 0; p.focus = ''; bring(w, p, true);
   note(w, `${p.name} fell, and woke by the stone at ${at.name}.`, 'bad');
   emit(w, 'toast', p, { slot: p.slot, text: `You wake at ${at.name}, weakened. Your pack lies where you fell.` });
   // Alone, the world does not wait. With friends, their day is not skipped for your sake.
@@ -486,13 +538,15 @@ function ride(w: World, m: GameMap, p: Player, i: Input) {
 
 function updatePlayer(w: World, m: GameMap, p: Player, i: Input) {
   const pressed = i.buttons & ~p.prev; p.prev = i.buttons;
-  p.atkCd -= TICK; p.dodgeCd -= TICK; p.hurtT -= TICK; p.invuln -= TICK; p.weakT -= TICK; p.chainT -= TICK; p.dodgeT -= TICK; p.potionT -= TICK;
+  p.atkCd -= TICK; p.dodgeCd -= TICK; p.hurtT -= TICK; p.invuln -= TICK; p.weakT -= TICK; p.riposteT -= TICK; p.chainT -= TICK; p.dodgeT -= TICK; p.potionT -= TICK;
   if (p.shield > 0 && (p.shieldT -= TICK) <= 0) p.shield = 0;
   for (let k = 0; k < SKILLS.length; k++) p.cds[k] = Math.max(0, (p.cds[k] ?? 0) - TICK);
   if (p.downT > 0) {
     p.leapT = 0;
     const helper = w.players.find((o) => o !== p && o.downT <= 0 && o.prev & Btn.Use && dist(o, p) < 2.6);
     if (helper) { p.reviveT += TICK; if (p.reviveT >= 2) { p.downT = 0; p.hp = Math.round(p.max * 0.4); p.invuln = 2; emit(w, 'revive', p, { slot: p.slot, text: `${helper.name} got ${p.name} back up.` }); } return; }
+    const mate = rescuer(w, p);
+    if (mate && dist(mate, p) < 2.2) { p.reviveT += TICK; if (p.reviveT >= 2) { p.downT = 0; p.hp = Math.round(p.max * 0.4); p.invuln = 2; liftedBy(w, mate, p); emit(w, 'revive', p, { slot: p.slot, text: `${mate.name} got ${p.name} back up.` }); } return; }
     p.reviveT = 0;
     if ((p.downT -= TICK) <= 0) penalty(w, p);
     return;
@@ -504,6 +558,7 @@ function updatePlayer(w: World, m: GameMap, p: Player, i: Input) {
     p.dx = l > 0.2 ? i.mx / l : Math.sin(p.facing); p.dz = l > 0.2 ? i.mz / l : Math.cos(p.facing);
     p.dodgeT = 0.28; p.dodgeCd = 0.75 * (1 - 0.25 * count(p, 'nimble')); p.invuln = Math.max(p.invuln, 0.36); p.atkT = 0;
     emit(w, 'dodge', p, { slot: p.slot });
+    if (count(p, 'embers')) w.zones.push({ x: p.x, z: p.z, r: 3, t: 0, dur: 0.2, damage: 0.4, kind: 'bolt', fx: p.x, fz: p.z, side: 'village', by: playerKey(p) });
   }
   // Holding the button keeps swinging, which is kinder to thumbs.
   if (i.buttons & Btn.Attack && p.atkCd <= 0 && p.dodgeT <= 0 && p.leapT <= 0) {
@@ -528,7 +583,7 @@ function updatePlayer(w: World, m: GameMap, p: Player, i: Input) {
     if (!p.struck && p.atkT < 0.18) { p.struck = true; strike(w, m, p); }
   }
   // Out of danger you mend: slowly in the wild, quickly by a fire.
-  if (p.hp < p.max && !foeNear(w, p, 18)) p.hp = Math.min(p.max, p.hp + p.max * (Math.hypot(p.x, p.z) < 8 || m.stations.some((s) => dist(s.at, p) < 9) ? 0.14 : 0.015) * TICK);
+  if (p.hp < p.max && !foeNear(w, p, 18)) p.hp = Math.min(p.max, p.hp + p.max * (Math.hypot(p.x, p.z) < 8 || m.stations.some((s) => dist(s.at, p) < 9) ? 0.14 : 0.015 * mendWith(w, p)) * TICK);
   wake(w, m, p);
   const u = useTarget(w, p);
   if (pressed & Btn.Use && u && u.kind !== 'talk' && u.kind !== 'revive' && u.kind !== 'forge' && u.kind !== 'hearth' && u.kind !== 'board' && u.kind !== 'door') use(w, p, u);
@@ -545,7 +600,7 @@ function wander(w: World, m: GameMap, a: Actor, centre: Point, r: number, speed:
 }
 
 const zone = (w: World, at: Point, r: number, dur: number, damage: number, a: Actor, kind: Zone['kind'] = 'slam') =>
-  w.zones.push({ x: at.x, z: at.z, r, t: 0, dur, damage, kind, fx: a.x, fz: a.z, side: a.side, by: a.id });
+  w.zones.push({ x: at.x, z: at.z, r, t: 0, dur, damage, kind, fx: a.x, fz: a.z, side: a.provoked && a.side === 'village' ? 'wild' : a.side, by: a.id });
 
 /** `shape` is how its volleys fall, if not scattered, and `sky` that they fall from above. `fierce` ones quicken as they are hurt. */
 interface Ways { help: MobKind[]; cry: string; slam?: number; charge?: boolean; volley?: number; shape?: Pattern; sky?: boolean; fierce?: boolean }
@@ -567,13 +622,16 @@ const BOSS_WAYS: Record<BossKind, Ways> = {
 };
 
 /** Bosses keep to their ground, warn you of the big blows, and call for help when hurt. */
-function updateBoss(w: World, m: GameMap, a: Actor) {
+function updateBoss(w: World, m: GameMap, a: Actor, company: Actor[]) {
   const foe = FOES[a.kind], ways = BOSS_WAYS[a.kind as BossKind];
   const hard = a.might ?? (a.max > foe.hp * 1.2 ? Math.sqrt(a.max / foe.hp) : 1);
   // The worse it is going for one of the far ones, the less it waits between.
-  const pause = ways.fierce ? 1 - 0.18 * (a.called ?? 0) : 1;
-  let target: Player | undefined, td = foe.sight;
+  const pause = (ways.fierce ? 1 - 0.18 * (a.called ?? 0) : 1) * (1 - 0.35 * steep(a.lvl ?? foe.level));
+  let target: Point | undefined, td = foe.sight;
   for (const p of w.players) { if (p.downT > 0 || dist(p, a.home) > 30) continue; const d = dist(p, a); if (d < td) { td = d; target = p; } }
+  // With a guard beside you, it is the guard it looks at.
+  if (target) for (const o of company) { const d = dist(o, a); if (enemies(w, a, o) && d < foe.sight && d + pull(o) < td) { td = d; target = o; } }
+  if (!target) for (const o of company) { const d = dist(o, a); if (enemies(w, a, o) && dist(o, a.home) < 30 && d < td) { td = d; target = o; } }
   if (!target) {
     // Run and it goes back to its ground and licks its wounds.
     if (dist(a, a.home) > 2) walk(m, a, a.home, foe.speed); else a.state = 'idle';
@@ -619,23 +677,31 @@ function updateBoss(w: World, m: GameMap, a: Actor) {
   else walk(m, a, target, foe.speed);
 }
 
-function updateActor(w: World, m: GameMap, a: Actor) {
+function updateActor(w: World, m: GameMap, a: Actor, company: Actor[]) {
   if (a.dead) { a.deadT += TICK; return; }
-  a.hurtT -= TICK; a.sayT -= TICK; a.cd = (a.cd ?? 0) - TICK; if (a.angry) a.angry = Math.max(0, a.angry - TICK);
+  a.hurtT -= TICK; a.sayT -= TICK; a.cd = (a.cd ?? 0) - TICK; if (a.crackT) a.crackT = Math.max(0, a.crackT - TICK); if (a.angry) a.angry = Math.max(0, a.angry - TICK);
   if (a.sayT <= 0) a.say = '';
   if (a.state === 'held') return;
+  if (a.part && playPart(w, m, a)) return;
+  if (a.with) { updateWalker(w, m, a); return; }
   const foe = FOES[a.kind];
   if (a.land !== undefined) { wander(w, m, a, a.home, 1.2, 1.4); return; }
   if (a.raid) {
     // The works the players have raised wear raiders down.
     const burn = (w.built.includes('palisade') && Math.hypot(a.x, a.z) < 44 ? 1.5 : 0) + (w.built.includes('brazier') && Math.hypot(a.x, a.z) < 34 ? 5 : 0);
-    if (burn) { a.hp -= burn * TICK; if (a.hp <= 0) { a.hp = 0.01; hurtActor(w, a, 1, ''); return; } }
+    if (burn) { a.hp -= burn * sturdy(w) * TICK; if (a.hp <= 0) { a.hp = 0.01; hurtActor(w, a, 1, ''); return; } }
+  }
+  if (a.fireT) {
+    const was = a.fireT; a.fireT = Math.max(0, was - TICK);
+    if (Math.floor(was * 2) !== Math.floor(a.fireT * 2)) { hurtActor(w, a, Math.max(1, Math.round(a.fireD! / 2)), a.fireBy!); if (a.dead) return; }
+    if (!a.fireT) a.fireD = 0;
   }
   const power = mightOf(a), speed = foe.speed * (a.deep && w.deep.twist === 'swift' ? 1.3 : 1);
   if (a.state === 'charge') {
     const dx = a.tx - a.x, dz = a.tz - a.z, d = Math.hypot(dx, dz);
     if (d > 0.3) move(m, a, (dx / d) * 16 * TICK, (dz / d) * 16 * TICK, 0.8);
     for (const p of w.players) if (dist(p, a) < 2) hurtPlayer(w, p, foe.damage * 1.3 * power);
+    for (const o of company) if (dist(o, a) < 2 && enemies(w, a, o)) { hurtActor(w, o, foe.damage * 1.3 * power, a.id); knock(m, o, a); }
     if ((a.t -= TICK) <= 0 || d <= 0.3) { a.state = 'recover'; a.t = 1.2; }
     return;
   }
@@ -643,30 +709,39 @@ function updateActor(w: World, m: GameMap, a: Actor) {
     if ((a.t -= TICK) > 0) return;
     const act = a.act; a.act = undefined;
     if (act === 'charge') { a.state = 'charge'; a.t = 0.7; return; }
-    if (act === 'slam' || act === 'volley') { a.state = 'recover'; a.t = 1; return; }
+    if (act === 'slam' || act === 'volley') { a.state = 'recover'; a.t = 1 - 0.4 * steep(a.lvl ?? foe.level); return; }
     if (!foe.ranged) {
       const reach = foe.reach + 0.5;
       const damage = foe.damage * power * (a.job === 'guard' ? wardenOf(w) * (w.built.includes('yard') ? 1.4 : 1) : 1);
+      // They know how to hurt a wolf. Hurting a neighbour, even you, they do by halves.
+      const cuff = (p: Player) => (a.kind === 'villager' ? p.max * (a.job === 'guard' ? 0.12 : 0.09) : damage);
       let hit = false;
-      for (const p of w.players) if (!hit && (a.side !== 'village' || a.provoked) && p.downT <= 0 && dist(p, a) < reach) { hurtPlayer(w, p, damage); hit = true; }
-      if (!hit) { const t = w.actors.find((o) => enemies(a, o) && dist(o, a) < reach); if (t) hurtActor(w, t, damage, a.id); }
+      // A guard steps in front of you.
+      const shield = company.find((o) => pull(o) < 0 && dist(o, a) < reach && enemies(w, a, o));
+      if (shield) { hurtActor(w, shield, damage, a.id); hit = true; }
+      for (const p of w.players) if (!hit && (a.side !== 'village' || a.provoked) && p.downT <= 0 && dist(p, a) < reach) { hurtPlayer(w, p, cuff(p)); hit = true; }
+      // Just out of the way still counts as out of the way.
+      for (const p of w.players) if (!hit && slipping(p) && hostileToPlayer(a, p) && dist(p, a) < reach + 1.8) slipped(w, p);
+      if (!hit) { const t = w.actors.find((o) => dist(o, a) < reach && enemies(w, a, o)); if (t) hurtActor(w, t, damage, a.id); }
     }
     a.state = 'recover'; a.t = foe.ranged ? 1.5 : isBoss(a.kind) ? 0.9 : 0.75;
     return;
   }
   if (a.state === 'recover') { if ((a.t -= TICK) <= 0) a.state = 'idle'; return; }
-  if (isBoss(a.kind)) { updateBoss(w, m, a); return; }
+  if (isBoss(a.kind)) { updateBoss(w, m, a, company); return; }
 
   const goal = w.wave ? m.places.hearth : m.places.farm;
   const slowed = a.raid && w.built.includes('palisade') && dist(a, goal) < 20 ? 0.6 : 1;
   if (fights(a)) {
     let target: Point | undefined, td = a.deep ? 60 : a.raid ? 8 : a.angry ? Math.max(foe.sight, 24) : foe.sight;
     let person = false;
-    if (a.side !== 'village' || a.provoked) for (const p of w.players) { if (p.downT > 0 || p.invuln > 1.5) continue; const d = dist(p, a); if (d < td) { td = d; target = p; person = true; } }
+    if (a.side !== 'village' || a.provoked) for (const p of w.players) { if (p.downT > 0 || p.invuln > 1.5 || !hostileToPlayer(a, p)) continue; const d = dist(p, a); if (d < td) { td = d; target = p; person = true; } }
     // Guards only chase so far from where they stand. Far monsters have no villagers to look for.
-    if (!a.deep && (a.side === 'village' || a.raid || Math.hypot(a.x, a.z) < 110)) for (const o of w.actors) { if (!enemies(a, o) || (a.side === 'village' && dist(o, a.post) > 24)) continue; const d = dist(o, a); if (d < td) { td = d; target = o; person = false; } }
+    if (!a.deep && (a.side === 'village' || a.raid || Math.hypot(a.x, a.z) < 110)) for (const o of w.actors) { if (o.with || !enemies(w, a, o) || (a.kind === 'villager' && dist(o, a.post) > 24)) continue; const d = dist(o, a); if (d < td) { td = d; target = o; person = false; } }
+    let near = td;
+    for (const o of company) { const d = dist(o, a); if (d + pull(o) < near && d < Math.max(foe.sight, a.angry ? 24 : 0) && enemies(w, a, o)) { near = d + pull(o); td = d; target = o; person = true; } }
     // A waystone turns monsters away.
-    if (target && person && !a.raid && m.stations.some((s) => dist(s.at, target!) < WARD)) target = undefined;
+    if (target && person && !a.raid && a.part !== 'siege' && m.stations.some((s) => dist(s.at, target!) < WARD)) target = undefined;
     if (target) {
       const chargeable = foe.charges && (a.cd ?? 0) <= 0 && td > 5 && td < 11;
       if (chargeable) {
@@ -684,24 +759,32 @@ function updateActor(w: World, m: GameMap, a: Actor) {
   } else {
     // Ordinary folk run from trouble.
     let threat: Point | undefined, td = 8;
-    for (const o of w.actors) { if (!enemies(a, o)) continue; const d = dist(o, a); if (d < td) { td = d; threat = o; } }
+    for (const o of w.actors) { if (o.side === a.side || !enemies(w, a, o)) continue; const d = dist(o, a); if (d < td) { td = d; threat = o; } }
     if (a.provoked) for (const p of w.players) { const d = dist(p, a); if (d < td) { td = d; threat = p; } }
     if (threat) { const dx = a.x - threat.x, dz = a.z - threat.z, d = Math.hypot(dx, dz) || 1; walk(m, a, { x: a.x + (dx / d) * 6 + (a.home.x - a.x) * 0.2, z: a.z + (dz / d) * 6 + (a.home.z - a.z) * 0.2 }, 4.2); return; }
   }
 
+  if (a.hunts) {
+    // They were paid to find one person, and they can count.
+    const prey = w.players.find((p) => playerKey(p) === a.hunts);
+    if (prey && dist(prey, a) < 70) walk(m, a, prey, speed * 0.8); else wander(w, m, a, a.home, 5, 2);
+    return;
+  }
   if (a.raid) {
     if (dist(a, goal) < 9) { wander(w, m, a, goal, 6, 1.8); w.village.food = Math.max(0, w.village.food - 0.08 * TICK); } else walk(m, a, goal, 3.6 * slowed);
-  } else if (a.side === 'village') {
+  } else if (a.side === 'village' && a.kind === 'villager') {
     const h = hour(w);
     if (a.job === 'guard') wander(w, m, a, isNight(w) ? { x: m.places.farm.x * 0.6 + a.post.x * 0.4, z: m.places.farm.z * 0.6 + a.post.z * 0.4 } : a.post, 5, 2.4);
     else if (h < 0.5) wander(w, m, a, a.post, a.job === 'smith' || a.job === 'healer' ? 1.5 : 4, 2.2);
     else if (h < 0.68) wander(w, m, a, { x: a.home.x * 0.2, z: a.home.z * 0.2 }, 3.5, 2);
     else wander(w, m, a, a.home, 1.2, 2.4);
-  } else if (a.pack !== undefined) {
+  } else if (a.kind !== 'villager' && a.pack !== undefined) {
     wander(w, m, a, a.home, 4, 1.8);
   } else {
     const wild = a.kind === 'wolf' || a.kind === 'dire';
-    wander(w, m, a, wild && !isNight(w) ? a.home : wild ? { x: a.home.x * 0.85, z: a.home.z * 0.85 } : a.home, wild ? 9 : 6, wild ? 2.6 : 1.6);
+    wander(w, m, a, wild && !isNight(w) ? a.home : wild ? { x: a.home.x * 0.85, z: a.home.z * 0.85 } : a.home, wild ? 9 : a.crew ? 1.5 : 6, wild ? 2.6 : 1.6);
+    // At the camp they know who you are.
+    if (a.kind === 'bandit' && !a.say && nextRandom(w) < 0.003 && w.players.some((p) => dist(p, a) < 7 && atPeace(a, p))) { a.say = pick(w, ['Boss.', 'Evening, boss.', 'Did not see you. Never saw you.', 'We kept your chair warm.', 'All quiet. Suspiciously quiet.']); a.sayT = 4; }
   }
 }
 
@@ -730,7 +813,7 @@ function restock(w: World, m: GameMap) {
 /** The bands out in the lands: there when someone is coming, gone when nobody is near. */
 function stockCamps(w: World, m: GameMap) {
   const bands = new Map<number, Actor[]>();
-  for (const a of w.actors) if (a.pack !== undefined && !a.dead && !a.deep) bands.set(a.pack, [...(bands.get(a.pack) ?? []), a]);
+  for (const a of w.actors) if (a.pack !== undefined && a.pack >= 0 && !a.dead && !a.deep) bands.set(a.pack, [...(bands.get(a.pack) ?? []), a]);
   // Put away the ones far from everyone, a whole band at a time.
   const gone = [...bands.values()].filter((band) => !band.some((a) => nearAnyone(w, a, 100) || nearAnyone(w, a.home, 100))).flat();
   if (gone.length) {
@@ -753,6 +836,15 @@ function stockCamps(w: World, m: GameMap) {
     });
     // It stays empty a while once cleared.
     w.camps[camp.id] = w.time + CAMP_REST;
+  }
+  // Caravans roll when somebody means to rob them.
+  for (const b of w.bounties) {
+    if (!b.taken || b.kind !== 'raid' || !nearAnyone(w, b.spot!, 58) || w.actors.some((a) => a.bounty === b.id && !a.dead)) continue;
+    const level = w.players.reduce((n, p) => Math.max(n, p.level), 3);
+    for (let i = b.have; i < b.need; i++) {
+      const a = grow(spawn(w, 'hunter', b.spot!, 3.5), level, 0.75);
+      a.bounty = b.id; a.provoked = true; a.name = b.name!; a.pack = 1000 + b.id;
+    }
   }
   // Named beasts wait where the board said they would.
   for (const b of w.bounties) {
@@ -805,7 +897,9 @@ export function ringBell(w: World) {
   if (currentStep(w)?.k !== 'bell' || w.wave) return false;
   // Night falls at once.
   if (hour(w) < 0.72) { w.time = day(w) + 0.72; w.duskDay = day(w); }
-  w.wave = 1; w.waveT = 4;
+  w.wave = 1; w.waveT = 4; w.toll = 0;
+  // Anyone already on the road joins in.
+  raidArrives(w);
   note(w, 'The bell rang, and the long night began.');
   sendWave(w);
   return true;
@@ -829,7 +923,7 @@ function updateZones(w: World) {
     emit(w, z.kind === 'arrow' ? 'arrow' : 'slam', z, { id: z.kind, n: z.r, fx: z.fx, fz: z.fz });
     if (z.kind === 'bolt' || z.kind === 'dawn') {
       const p = w.players.find((q) => playerKey(q) === z.by), hit = z.kind === 'dawn' ? 6 : 2.3;
-      if (p) for (const a of w.actors) if (hostileToPlayer(a) && dist(a, z) < z.r + (isBoss(a.kind) ? 0.9 : 0)) blow(w, p, a, hit * channelOf(p));
+      if (p) for (const a of w.actors) if (hostileToPlayer(a, p) && dist(a, z) < z.r + (isBoss(a.kind) ? 0.9 : 0)) blow(w, p, a, hit * z.damage * channelOf(p));
       // Morning is kind to those on the right side of it.
       if (z.kind === 'dawn') for (const o of w.players) if (o.downT <= 0 && dist(o, z) < z.r + 4) o.hp = Math.min(o.max, o.hp + o.max * 0.2);
       continue;
@@ -840,8 +934,8 @@ function updateZones(w: World) {
       for (const a of w.actors) if (!a.dead && a.side !== 'village' && !isBoss(a.kind) && dist(a, z) < z.r) { a.hp = Math.max(1, a.hp - a.max * LAND_HARM_BEASTS); a.hurtT = 0.25; }
       continue;
     }
-    if (z.side !== 'village') for (const p of w.players) if (dist(p, z) < z.r + 0.3) hurtPlayer(w, p, z.damage);
-    for (const a of w.actors) if (!a.dead && a.state !== 'held' && a.land === undefined && (z.side === 'village' ? a.side !== 'village' : a.side === 'village') && dist(a, z) < z.r) hurtActor(w, a, z.damage, z.by);
+    if (z.side !== 'village') for (const p of w.players) if (dist(p, z) < z.r + (slipping(p) ? 1.2 : 0.3)) hurtPlayer(w, p, z.damage);
+    for (const a of w.actors) if (!a.dead && a.state !== 'held' && a.land === undefined && (z.side === 'village' ? a.side !== 'village' && !a.with : a.side === 'village' || !!a.with) && dist(a, z) < z.r) hurtActor(w, a, z.damage, z.by);
   }
   w.zones = w.zones.filter((z) => z.t < z.dur);
 }
@@ -851,7 +945,7 @@ function tower(w: World) {
   w.towerT = 1.5;
   const at = towerSpot(w);
   const a = w.actors.find((o) => !o.dead && o.raid && dist(o, at) < 30);
-  if (a) w.zones.push({ x: a.x, z: a.z, r: 1.3, t: 0, dur: 0.4, damage: 18 * wardenOf(w), kind: 'arrow', fx: at.x, fz: at.z, side: 'village', by: 'tower' });
+  if (a) w.zones.push({ x: a.x, z: a.z, r: 1.3, t: 0, dur: 0.4, damage: 18 * wardenOf(w) * sturdy(w), kind: 'arrow', fx: at.x, fz: at.z, side: 'village', by: 'tower' });
 }
 
 /** Keep people from standing inside one another. */
@@ -888,6 +982,7 @@ export function advanceTime(w: World, days: number) {
   for (let d = Math.floor(before); d <= Math.floor(after); d++) {
     const dusk = d + 0.68;
     if (dusk > before && dusk <= after && w.duskDay !== d) { w.time = dusk; w.duskDay = d; nightfall(w); }
+    if (w.coming && w.coming.at <= after) { w.time = Math.max(before, w.coming.at); raidArrives(w); }
     if (d + 1 > before && d + 1 <= after) { w.time = d + 1; newDay(w); }
   }
   w.time = after;
@@ -901,7 +996,8 @@ export function step(w: World, inputs: Record<number, Input>) {
   // While the bell's night lasts, dawn waits.
   if (w.wave && hour(w) > 0.97) w.time = day(w) + 0.97;
   for (const p of w.players) updatePlayer(w, m, p, inputs[p.slot] ?? NO_INPUT);
-  for (const a of w.actors) updateActor(w, m, a);
+  const company = walkers(w);
+  for (const a of w.actors) updateActor(w, m, a, company);
   weather(w, m);
   updateZones(w);
   updateDeep(w);
@@ -911,12 +1007,15 @@ export function step(w: World, inputs: Record<number, Input>) {
   longNight(w);
   regrow(w);
   progress(w);
+  stage(w, m);
   bossWatch(w);
   if ((w.spawnT -= TICK) <= 0) {
     w.spawnT = 2;
     if ((w.opened.restock ?? 0) <= w.time) { w.opened.restock = w.time + 7 / DAY; restock(w, m); }
     stockCamps(w, m);
     resettle(w);
+    tendPaths(w, m);
+    for (const p of w.players) offer(w, p);
   }
   // Fallen beasts fade away. The named dead stay where they are.
   if (w.actors.some((a) => a.dead && a.deadT > 4 && !a.persona)) w.actors = w.actors.filter((a) => !(a.dead && a.deadT > 4 && !a.persona));

@@ -19,8 +19,12 @@ export interface Foe {
   charges?: boolean;
 }
 
+/** By the fourth chapter you know your way about, so from there on everything hits harder and takes more putting down. */
+export const steep = (level: number) => Math.max(0, Math.min(1, (level - 10) / 20));
+/** Heroes outgrow the five near lands fastest, so those bite hardest for their size. The Amberwold is a jump already. */
+const bite = (level: number) => (level <= 14 ? 1 + 0.4 * steep(level) : level < 38 ? 1.95 : level < 42 ? 1.4 : 1.7);
 const f = (name: string, side: Side, level: number, hp: number, damage: number, o: Partial<Foe> = {}): Foe =>
-  ({ name, side, level, hp, damage, speed: 4.3, reach: 1.9, windup: 0.5, sight: 11, group: name, xp: 10, coin: 3, tier: 1, ...o });
+  ({ name, side, level, hp: Math.round(hp * (1 + 0.6 * steep(level))), damage: Math.round(damage * bite(level)), speed: 4.3, reach: 1.9, windup: 0.5, sight: 11, group: name, xp: 10, coin: 3, tier: 1, ...o });
 
 export const FOES: Record<Kind, Foe> = {
   villager: f('Villager', 'village', 1, 55, 11, { speed: 4, windup: 0.4, sight: 13, xp: 0, coin: 0, tier: 0 }),
@@ -29,6 +33,8 @@ export const FOES: Record<Kind, Foe> = {
   bandit: f('Bandit', 'bandit', 4, 50, 13, { sight: 10, group: 'Bandit crew', xp: 14, coin: 6 }),
   archer: f('Archer', 'bandit', 6, 40, 15, { speed: 3.8, reach: 12, windup: 0.6, sight: 14, group: 'Bandit crew', xp: 14, coin: 6, tier: 2, ranged: true }),
   hollow: f('Hollow', 'wild', 9, 140, 27, { speed: 3.4, reach: 2.1, windup: 0.7, sight: 12, group: 'The restless dead', xp: 22, coin: 8, drop: 'shard', tier: 3 }),
+
+  hunter: f('Bounty hunter', 'village', 10, 170, 30, { speed: 5.2, reach: 2.2, windup: 0.5, sight: 28, group: 'Hunting party', xp: 40, coin: 14, tier: 3, charges: true }),
 
   boar: f('Tusker', 'wild', 12, 210, 46, { speed: 4.8, reach: 2.2, windup: 0.6, group: 'Sounder of tuskers', xp: 42, coin: 9, drop: 'pelt', tier: 4, charges: true }),
   spider: f('Thorn spider', 'wild', 13, 140, 36, { speed: 6, reach: 1.9, windup: 0.35, sight: 12, group: 'Spider nest', xp: 34, coin: 8, drop: 'silk', tier: 4 }),
@@ -55,19 +61,19 @@ export const FOES: Record<Kind, Foe> = {
   seer: f('Blind seer', 'wild', 55, 12000, 800, { speed: 3.8, reach: 15, windup: 0.75, sight: 17, group: 'What the dark kept', xp: 680, coin: 100, drop: 'star', tier: 13, ranged: true }),
   titan: f('Fallen titan', 'wild', 56, 35000, 1020, { speed: 3.9, reach: 3.3, windup: 0.9, sight: 13, group: 'What the dark kept', xp: 1550, coin: 220, drop: 'star', tier: 13, slams: true }),
 
-  greyjaw: f('Old Greyjaw', 'wild', 6, 800, 20, { speed: 5, reach: 2.8, windup: 0.6, sight: 18, group: 'The great wolf', xp: 200, coin: 60, drop: 'pelt', tier: 2 }),
-  chief: f('Chief', 'bandit', 10, 2400, 32, { speed: 3.9, reach: 3, windup: 0.7, sight: 18, group: 'Lord of the camp', xp: 320, coin: 120, drop: 'iron', tier: 3 }),
-  king: f('The Hollow King', 'wild', 14, 4600, 40, { speed: 3.3, reach: 3.4, windup: 0.8, sight: 20, group: 'What slept below', xp: 500, coin: 300, drop: 'shard', tier: 4 }),
-  broodmother: f('The Broodmother', 'wild', 16, 7500, 70, { speed: 4.6, reach: 3.6, windup: 0.65, sight: 20, group: 'Queen of the Thornwood', xp: 1300, coin: 400, drop: 'silk', tier: 5 }),
-  miremother: f('Grandmother Mire', 'wild', 20, 13000, 98, { speed: 3.2, reach: 3.6, windup: 0.75, sight: 22, group: 'Old thing of the fen', xp: 2200, coin: 550, drop: 'scale', tier: 6 }),
-  giant: f('Hrimgar the Hoarfather', 'wild', 24, 22000, 145, { speed: 3.6, reach: 4.2, windup: 0.85, sight: 22, group: 'Giant of the pass', xp: 3400, coin: 700, drop: 'frost', tier: 7 }),
-  drake: f('Vyrakka, the Ash Drake', 'wild', 28, 34000, 180, { speed: 4.8, reach: 4, windup: 0.7, sight: 24, group: 'Last of the drakes', xp: 5000, coin: 900, drop: 'obsidian', tier: 8 }),
-  regent: f('The Pale Regent', 'wild', 33, 52000, 215, { speed: 3.8, reach: 3.8, windup: 0.75, sight: 24, group: 'Crown of the barrows', xp: 8000, coin: 1500, drop: 'bone', tier: 8 }),
-  hart: f('The Hart King', 'wild', 41, 170000, 390, { speed: 5.2, reach: 4, windup: 0.65, sight: 24, group: 'Lord of the last week of autumn', xp: 10000, coin: 1900, drop: 'amber', tier: 9 }),
-  wreckback: f('Old Wreckback', 'wild', 45, 270000, 500, { speed: 3.7, reach: 4.4, windup: 0.8, sight: 24, group: 'It wears the ships', xp: 13000, coin: 2300, drop: 'coral', tier: 10 }),
-  roc: f('Skarnhild, the Storm Roc', 'wild', 49, 390000, 620, { speed: 5.4, reach: 4.2, windup: 0.65, sight: 26, group: 'Mother of weather', xp: 16500, coin: 2800, drop: 'storm', tier: 11 }),
-  colossus: f('The Foreman', 'wild', 53, 540000, 790, { speed: 3.6, reach: 4.6, windup: 0.85, sight: 24, group: 'Last order of the Brassworks', xp: 21000, coin: 3400, drop: 'brass', tier: 12 }),
-  unlit: f('The Unlit', 'wild', 58, 800000, 960, { speed: 4.4, reach: 4.2, windup: 0.7, sight: 28, group: 'It ate the first star', xp: 27000, coin: 5000, drop: 'star', tier: 13 }),
+  greyjaw: f('Old Greyjaw', 'wild', 6, 1200, 20, { speed: 5, reach: 2.8, windup: 0.6, sight: 18, group: 'The great wolf', xp: 200, coin: 60, drop: 'pelt', tier: 2 }),
+  chief: f('Chief', 'bandit', 10, 4600, 32, { speed: 3.9, reach: 3, windup: 0.7, sight: 18, group: 'Lord of the camp', xp: 320, coin: 120, drop: 'iron', tier: 3 }),
+  king: f('The Hollow King', 'wild', 14, 9400, 40, { speed: 3.3, reach: 3.4, windup: 0.8, sight: 20, group: 'What slept below', xp: 500, coin: 300, drop: 'shard', tier: 4 }),
+  broodmother: f('The Broodmother', 'wild', 16, 19500, 70, { speed: 4.6, reach: 3.6, windup: 0.65, sight: 20, group: 'Queen of the Thornwood', xp: 1300, coin: 400, drop: 'silk', tier: 5 }),
+  miremother: f('Grandmother Mire', 'wild', 20, 38500, 98, { speed: 3.2, reach: 3.6, windup: 0.75, sight: 22, group: 'Old thing of the fen', xp: 2200, coin: 550, drop: 'scale', tier: 6 }),
+  giant: f('Hrimgar the Hoarfather', 'wild', 24, 57700, 145, { speed: 3.6, reach: 4.2, windup: 0.85, sight: 22, group: 'Giant of the pass', xp: 3400, coin: 700, drop: 'frost', tier: 7 }),
+  drake: f('Vyrakka, the Ash Drake', 'wild', 28, 110400, 180, { speed: 4.8, reach: 4, windup: 0.7, sight: 24, group: 'Last of the drakes', xp: 5000, coin: 900, drop: 'obsidian', tier: 8 }),
+  regent: f('The Pale Regent', 'wild', 33, 150000, 215, { speed: 3.8, reach: 3.8, windup: 0.75, sight: 24, group: 'Crown of the barrows', xp: 8000, coin: 1500, drop: 'bone', tier: 8 }),
+  hart: f('The Hart King', 'wild', 41, 243800, 390, { speed: 5.2, reach: 4, windup: 0.65, sight: 24, group: 'Lord of the last week of autumn', xp: 10000, coin: 1900, drop: 'amber', tier: 9 }),
+  wreckback: f('Old Wreckback', 'wild', 45, 412500, 500, { speed: 3.7, reach: 4.4, windup: 0.8, sight: 24, group: 'It wears the ships', xp: 13000, coin: 2300, drop: 'coral', tier: 10 }),
+  roc: f('Skarnhild, the Storm Roc', 'wild', 49, 750000, 620, { speed: 5.4, reach: 4.2, windup: 0.65, sight: 26, group: 'Mother of weather', xp: 16500, coin: 2800, drop: 'storm', tier: 11 }),
+  colossus: f('The Foreman', 'wild', 53, 1000000, 790, { speed: 3.6, reach: 4.6, windup: 0.85, sight: 24, group: 'Last order of the Brassworks', xp: 21000, coin: 3400, drop: 'brass', tier: 12 }),
+  unlit: f('The Unlit', 'wild', 58, 1450000, 960, { speed: 4.4, reach: 4.2, windup: 0.7, sight: 28, group: 'It ate the first star', xp: 27000, coin: 5000, drop: 'star', tier: 13 }),
 };
 
 /** How hard the usual thing of a level hits and how much it can take, against which anything can be measured. */

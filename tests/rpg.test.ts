@@ -69,6 +69,8 @@ describe('getting stronger', () => {
 describe('the story', () => {
   it('moves on as each step is done, and brings out the boss when it is time', () => {
     const { w, p, m } = fresh();
+    expect(currentStep(w)!.k).toBe('shout'); wait(w, 0.1);
+    w.actors = w.actors.filter((a) => a.part !== 'pins'); wait(w, 0.1);
     expect(currentStep(w)!.k).toBe('forge');
     stand(p, m.places.smithy); wait(w, 0.1);
     expect(currentStep(w)!.k).toBe('weapon');

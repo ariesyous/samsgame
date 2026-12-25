@@ -3,10 +3,11 @@
  * `data-cmd` and `data-id`, which the HUD turns into commands, or `data-item` and `data-set`, which only change what is shown.
  */
 import { AFFIX_TEXT, BAG_SIZE, baseStat, canChange, forgeCost, HANDLING, isUpgrade, itemName, maxPlus, plainItem, RARITY, RARITY_COLOR, reforgeCost, salvageYield, temperCost, TIER_COLOR, UNIQUES } from '../sim/items';
+import { ARTS } from '../sim/arts';
 import { deepest, depthLevel, depthPay, PRIZES, TWIST_TEXT, twistOf, WAVES } from '../sim/deep';
-import { atBoard, atBuyer, atSmith, atTrader } from '../sim/orders';
+import { atBoard, atBuyer, atCamp, atSmith, atTrader } from '../sim/orders';
 import {
-  BOUNTY_LIMIT, canPay, canReforge, canTemper, canUnsell, costText, DRAUGHT_PRICE, findItem, forgeTier, isSpare, junkOf, maxPotions, PERKS, priceOf, RES_NAMES, wares, xpNeeded,
+  askOf, BOUNTY_LIMIT, canPay, canReforge, canTemper, canUnsell, costText, DRAUGHT_PRICE, findItem, forgeTier, isSpare, junkOf, maxPotions, PERKS, priceOf, RES_NAMES, wares, xpNeeded,
 } from '../sim/rpg';
 import { critOf, damageOf, SKILLS, speedOf, swingTime } from '../sim/stats';
 import { type Item, type Mats, type Player, RES, type Res, type Slot, SLOTS, WEAPON_TYPES, type WeaponType, type World } from '../sim/types';
@@ -68,13 +69,13 @@ function detail(w: World, me: Player, item: Item): string {
   }
   if (!mine) acts.push(`<button data-cmd="keep" data-id="${item.id}:${item.keep ? 0 : 1}" class="${item.keep ? 'on' : ''}">${item.keep ? 'Kept ✓' : 'Always keep'}</button>`);
   if (!mine && !item.keep) {
-    if (atBuyer(w, me)) acts.push(`<button data-cmd="sell" data-id="${item.id}">Sell for ${priceOf(w, item)}</button>`);
+    if (atBuyer(w, me)) acts.push(`<button data-cmd="sell" data-id="${item.id}">Sell for ${priceOf(w, item, me)}</button>`);
     acts.push(`<button data-cmd="salvage" data-id="${item.id}" class="danger">Break down (${esc(costText(salvageYield(item)))})</button>`);
   }
   return `<div class="detail" style="--r:${RARITY_COLOR[item.rarity]}">
     <h3>${esc(itemName(item))}</h3><p class="kind">${RARITY[item.rarity]} ${item.slot === 'weapon' ? HANDLING[item.type!].name : SLOT_NAMES[item.slot].toLowerCase()} · tier ${item.tier}${mine ? ' · worn' : ''}</p>
     ${stat}<ul class="affix">${affixes(item)}</ul>
-    ${item.slot === 'weapon' ? `<p class="hint">${esc(HANDLING[item.type!].text)}</p>` : ''}${item.unique ? `<p class="hint"><i>${esc(UNIQUES[item.unique].text)}</i></p>` : ''}
+    ${item.slot === 'weapon' ? `<p class="hint">${esc(HANDLING[item.type!].text)} <b>${esc(ARTS[item.type!].name)}</b> ${esc(ARTS[item.type!].text)}.</p>` : ''}${item.of ? `<p class="hint"><i>${esc(item.of)} was carrying this. It is never sold with the rest.</i></p>` : ''}${item.unique ? `<p class="hint"><i>${esc(UNIQUES[item.unique].text)}</i></p>` : ''}
     ${worn ? `<p class="hint">Wearing: ${esc(itemName(worn))}${worn.slot === 'charm' ? '' : ` · ${baseStat(worn)} ${statName(worn.slot)}`}${worn.affix.length ? ` · ${esc(worn.affix.map(([a, n]) => AFFIX_TEXT[a](n)).join(', '))}` : ''}</p>` : ''}
     <div class="row small">${acts.join('')}</div></div>`;
 }
@@ -116,13 +117,13 @@ export function sellHtml(w: World, me: Player, pick: Picks): string {
   const going = ticked(me, pick), here = atBuyer(w, me), last = me.bag.find((i) => i.id === pick.item), sold = me.sold;
   const lots = inOrder(me.bag).map((i) => {
     const on = going.includes(i);
-    return `<div class="lot${on ? ' going' : ''}">${tile(i, isUpgrade(me.gear, i), i === last, on ? '<s>✓</s>' : '')}<small>${i.keep ? 'keep' : priceOf(w, i)}</small></div>`;
+    return `<div class="lot${on ? ' going' : ''}">${tile(i, isUpgrade(me.gear, i), i === last, on ? '<s>✓</s>' : '')}<small>${i.keep ? 'keep' : priceOf(w, i, me)}</small></div>`;
   }).join('');
   const about = last ? `<p><b class="rare" style="--r:${RARITY_COLOR[last.rarity]}">${esc(itemName(last))}</b> · ${going.includes(last) ? 'to be sold' : last.keep ? 'yours to keep from now on' : 'staying with you'}<br><small>${RARITY[last.rarity]} ${SLOT_NAMES[last.slot].toLowerCase()}${last.slot === 'charm' ? '' : ` · ${baseStat(last)} ${statName(last.slot)}${diffOf(me, last)}`}${last.affix.length ? ` · ${esc(last.affix.map(([a, n]) => AFFIX_TEXT[a](n)).join(', '))}` : ''}</small></p>`
     : '<p>Ticked things are no better than what you wear.<br><small>Tap one to keep it for good, or tap another to sell it too. ▲ marks an upgrade.</small></p>';
   return `<div class="card sell">${counter(w, me, 'sell')}
     ${me.bag.length ? `<div class="about">${about}</div><div class="grid">${lots}</div>` : '<p>Your bag is empty. What foes and chests give you ends up here.</p>'}
-    <div class="foot">${me.bag.length ? `<button class="big" data-cmd="sell" data-id="${going.map((i) => i.id).join(',')}" ${going.length && here ? '' : 'disabled'}>${!here ? 'Step closer to a trader or smith' : going.length ? `Sell ${going.length === 1 ? 'one thing' : `${going.length} things`} for ${going.reduce((n, i) => n + priceOf(w, i), 0)} coin` : 'Nothing is ticked'}</button>` : ''}
+    <div class="foot">${me.bag.length ? `<button class="big" data-cmd="sell" data-id="${going.map((i) => i.id).join(',')}" ${going.length && here ? '' : 'disabled'}>${!here ? 'Step closer to a trader or smith' : going.length ? `Sell ${going.length === 1 ? 'one thing' : `${going.length} things`} for ${going.reduce((n, i) => n + priceOf(w, i, me), 0)} coin` : 'Nothing is ticked'}</button>` : ''}
       ${sold && here ? `<button data-cmd="unsell" ${canUnsell(me) ? '' : 'disabled'}>Undo last sale (${sold.items.length === 1 ? esc(itemName(sold.items[0])) : `${sold.items.length} things`}, ${sold.coin} coin)</button>` : ''}</div></div>`;
 }
 
@@ -142,7 +143,7 @@ export function forgeHtml(w: World, me: Player, pick: Picks): string {
     ${slot === 'weapon' ? `<div class="row small chips">${chips('type', [...WEAPON_TYPES], pick.type, (t) => HANDLING[t as WeaponType].name)}</div>` : ''}
     <div class="row small chips"><span class="hint">Tier</span>${chips('tier', Array.from({ length: Math.min(6, top) }, (_, i) => top - Math.min(6, top) + 1 + i), tier, (n) => String(n))}</div>
     <div class="craft">${icon(made)}<p><b>${esc(itemName(made))}</b>${slot === 'charm' ? '' : ` · ${baseStat(made)} ${statName(slot)}`}<br>
-      <small>${slot === 'weapon' ? esc(HANDLING[pick.type].text) + ' ' : ''}Comes out Fine, with a bonus of its own.${worn ? ` You wear ${esc(itemName(worn))}${slot === 'charm' ? '' : ` (${baseStat(worn)})`}.` : ''}<br>${esc(costText(cost, me.mats))}</small></p>
+      <small>${slot === 'weapon' ? `${esc(HANDLING[pick.type].text)} ${esc(ARTS[pick.type].name)} ${esc(ARTS[pick.type].text)}. ` : ''}Comes out Fine, with a bonus of its own.${worn ? ` You wear ${esc(itemName(worn))}${slot === 'charm' ? '' : ` (${baseStat(worn)})`}.` : ''}<br>${esc(costText(cost, me.mats))}</small></p>
       <button data-cmd="craft" data-id="${slot}:${tier}${slot === 'weapon' ? ':' + pick.type : ''}" class="go" ${canPay(me, cost) ? '' : 'disabled'}>Forge</button></div>
     ${temper ? `<h3>Temper what you wear</h3>${temper}` : ''}
     ${w.chapter >= 4 && maxPlus(w.deep.best) < 15 ? `<p class="hint">Things can be tempered to +${maxPlus(w.deep.best)} here. Every fifth depth cleared under the ruins allows one more. To draw new bonuses for a thing, pick it out in your bag while you stand by a smith.</p>` : ''}
@@ -174,23 +175,25 @@ export function shopHtml(w: World, me: Player): string {
   }).join('');
   return `<div class="card">${counter(w, me, 'shop')}
     ${me.bag.length >= BAG_SIZE ? '<p class="warn">Your bag is full. Sell something first.</p>' : '<p class="hint">New goods each dawn.</p>'}${goods}
-    <div class="craft"><p><b>Healing draught</b> · you have ${me.potions}/${maxPotions(w)}</p><button data-cmd="draught" ${me.coin >= DRAUGHT_PRICE && me.potions < maxPotions(w) ? '' : 'disabled'}>${DRAUGHT_PRICE} coin</button></div>
+    <div class="craft"><p><b>Healing draught</b> · you have ${me.potions}/${maxPotions(w)}</p><button data-cmd="draught" ${me.coin >= askOf(me, DRAUGHT_PRICE) && me.potions < maxPotions(w) ? '' : 'disabled'}>${askOf(me, DRAUGHT_PRICE)} coin</button></div>
     </div>`;
 }
 
 /** The postings themselves. They go inside the hearth's card, or a waystation's. */
 export function boardHtml(w: World, me: Player): string {
-  const taken = w.bounties.filter((b) => b.taken).length, near = atBoard(w, me);
+  const taken = w.bounties.filter((b) => b.taken).length, near = atBoard(w, me), camp = atCamp(w, me);
   const row = (b: World['bounties'][number]) => {
     const can = b.kind === 'gather' && me.mats[b.res!] >= b.need;
-    const progress = !b.taken ? '' : b.kind === 'cull' ? ` · ${b.have}/${b.need}` : b.kind === 'gather' ? ` · ${Math.min(b.need, me.mats[b.res!])}/${b.need}` : ' · marked on your map';
+    const progress = !b.taken ? '' : b.kind === 'cull' || b.kind === 'shake' || b.kind === 'raid' ? ` · ${b.have}/${b.need}` : b.kind === 'gather' ? ` · ${Math.min(b.need, me.mats[b.res!])}/${b.need}` : ' · marked on your map';
     // Once taken, say how it gets finished: only supplies are handed over here.
     const how = !b.taken ? '' : b.kind === 'cull' ? 'Hunt them anywhere they live. It pays by itself on the last one.'
+      : b.kind === 'shake' ? 'Talk to anyone and demand tribute. It pays on the last one.'
+      : b.kind === 'raid' ? 'They are at the orange cross on your map. It pays when the last guard falls.'
       : b.kind === 'elite' ? 'Hunt it at the orange cross on your map. It pays the moment it falls.'
       : can ? 'You have enough. Hand it over.' : `Gather ${b.need - me.mats[b.res!]} more, then hand it over at any board.`;
     return `<div class="craft ${b.taken ? 'taken' : ''}"><p><b>${esc(b.title)}</b>${progress}<br>${how ? `<small>${esc(how)}</small><br>` : ''}<small>${b.coin} coin · ${b.xp} experience · ${RARITY[b.rarity].toLowerCase()} gear or better</small></p>
       ${!b.taken ? `<button data-cmd="take" data-id="${b.id}" ${near && taken < BOUNTY_LIMIT ? '' : 'disabled'}>Take</button>`
         : `${b.kind === 'gather' ? `<button data-cmd="deliver" data-id="${b.id}" class="go" ${can && near ? '' : 'disabled'}>Hand over</button>` : ''}<button data-cmd="drop" data-id="${b.id}" class="mini">Drop</button>`}</div>`;
   };
-  return `<p class="hint">Bounties: carry up to ${BOUNTY_LIMIT}. They are extra work, not villagers’ favours. New ones go up each dawn.</p>${[...w.bounties].sort((a, b) => Number(b.taken) - Number(a.taken)).map(row).join('')}`;
+  return `<p class="hint">${camp ? `Jobs from the camp: carry up to ${BOUNTY_LIMIT}, along with any bounties. Each one counts as a favour wherever the story asks for one, and adds to your Dread.` : `Bounties: carry up to ${BOUNTY_LIMIT}. They are extra work, not villagers’ favours. New ones go up each dawn.`}</p>${[...w.bounties].filter((b) => b.taken || !!b.camp === camp).sort((a, b) => Number(b.taken) - Number(a.taken)).map(row).join('')}`;
 }
